@@ -142,3 +142,10 @@
   font-size: clamp(0.72rem, 3.3cqi, 0.9rem);
   color: var(--ink-2);
 }
+
+.rosette-center .of {
+  max-width: 11ch;
+  margin-inline: auto;
+  text-wrap: balance;
+  line-height: 1.25;
+}

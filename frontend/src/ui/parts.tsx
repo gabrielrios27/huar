@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 import { addressUrl, txUrl } from '../chain/provider'
 import { useI18n } from '../i18n'
+import { rosette } from './guilloche'
 import { IconCheck, IconCopy, IconExternal } from './icons'
 
 export const short = (s: string, a = 10, b = 6) => (s.length > a + b + 1 ? `${s.slice(0, a)}…${s.slice(-b)}` : s)
@@ -56,8 +57,23 @@ export function Microprint({ text = 'HUAR · HUNUC · MANDATE ENFORCED BY THE CA
   )
 }
 
+const MEDALLION = rosette(16, 16, 14, 8, 0.55, 5)
+
+/** Engraved border: woven strands along each side, a small rosette in each corner. */
 export function Frame() {
-  return <div className="frame" aria-hidden="true" />
+  return (
+    <>
+      <div className="frame" aria-hidden="true" />
+      {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
+        <svg key={c} className={`corner corner-${c}`} viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="15" className="corner-disc" />
+          {MEDALLION.map((d, i) => (
+            <path key={i} d={d} />
+          ))}
+        </svg>
+      ))}
+    </>
+  )
 }
 
 export function AdaInput({

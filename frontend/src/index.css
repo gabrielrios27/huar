@@ -341,3 +341,23 @@ h3 {
 a.btn:hover {
   color: var(--fg);
 }
+
+/* Engraved figures: fine line hatching inside the numerals, like intaglio. */
+.engraved {
+  background: repeating-linear-gradient(
+    -38deg,
+    var(--ink) 0 1.1px,
+    oklch(46% 0.06 176) 1.1px 2.2px
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 420;
+}
+
+@media (forced-colors: active) {
+  .engraved {
+    color: CanvasText;
+    background: none;
+  }
+}
