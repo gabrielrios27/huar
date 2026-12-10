@@ -55,9 +55,10 @@ function untilReset(now: number) {
 }
 
 function friendly(e: unknown, t: T): string {
-  const msg = e instanceof Error ? e.message : String(e)
+  console.error('[huar]', e)
+  const msg = e instanceof Error ? e.message : typeof e === 'object' && e ? JSON.stringify(e) : String(e)
   if (msg === 'MAINNET') return t('err.mainnet')
-  if (/declin|refus|reject|cancel|denied/i.test(msg)) return t('err.declined')
+  if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
   if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
   return shortError(msg)
 }

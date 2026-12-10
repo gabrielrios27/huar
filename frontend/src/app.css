@@ -154,7 +154,7 @@
     0 1px 0 oklch(100% 0 0 / 0.7) inset,
     0 2px 4px oklch(30% 0.05 176 / 0.06),
     0 24px 48px -28px oklch(30% 0.06 176 / 0.35);
-  animation: print-in 700ms var(--ease) both;
+  animation: print-in 700ms var(--ease) backwards;
 }
 
 .frame {
@@ -581,7 +581,7 @@
   grid-area: console;
   padding: clamp(1.2rem, 2vw, 1.75rem) 0 0;
   border-top: 1px solid var(--hair-2);
-  animation: print-in 700ms 120ms var(--ease) both;
+  animation: print-in 700ms 120ms var(--ease) backwards;
 }
 
 .console-head {
@@ -699,7 +699,7 @@
   max-height: calc(100dvh - 2rem);
   overflow: auto;
   padding-right: 0.25rem;
-  animation: print-in 700ms 200ms var(--ease) both;
+  animation: print-in 700ms 200ms var(--ease) backwards;
 }
 
 .ledger-head {
@@ -740,7 +740,7 @@
   border-radius: 4px;
   display: grid;
   gap: 0.4rem;
-  animation: print-in 620ms var(--ease) both;
+  animation: print-in 620ms var(--ease) backwards;
   box-shadow: 0 8px 18px -16px oklch(30% 0.06 176 / 0.5);
 }
 
@@ -754,6 +754,16 @@
   width: 3px;
   background: radial-gradient(circle, var(--paper) 1.2px, transparent 1.5px) 0 0 / 3px 7px repeat-y;
   box-shadow: 1px 0 0 var(--hair);
+}
+
+.stub-foot {
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.stub-foot > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stub-top,

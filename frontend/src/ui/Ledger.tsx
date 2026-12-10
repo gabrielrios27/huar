@@ -59,9 +59,9 @@ export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: 
                 </div>
                 <div className="stub-foot">
                   <span>
-                    {t('ledger.to')} {p.payeeLabel} <span className="muted">{short(p.payee, 9, 4)}</span>
+                    {t('ledger.to')} {p.payeeLabel} <span className="muted">{short(p.payee, 6, 4)}</span>
                   </span>
-                  {p.txHash && <TxLink hash={p.txHash} />}
+                  {p.txHash && <TxLink hash={p.txHash}>{short(p.txHash, 6, 4)}</TxLink>}
                 </div>
                 {p.status === 'refused' && (
                   <p className="why">

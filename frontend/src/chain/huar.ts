@@ -81,6 +81,24 @@ async function run(parts: PartEntry[], payer: Signer, onSigned?: (hash: string) 
   return { hash: built.txHash, utxos }
 }
 
+/**
+ * Wait until the owner's wallet lists an output of `txHash`. Browser wallets
+ * sync on their own schedule; building the next transaction before they see
+ * the last one makes them spend inputs that are already gone.
+ */
+export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutMs = 120_000): Promise<void> {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const utxos = await owner.mesh.getUtxos()
+      if (utxos.some((u) => u.input.txHash === txHash)) return
+    } catch {
+      // the wallet is busy; ask again
+    }
+    await wait(3000)
+  }
+}
+
 // ---------- the scripts of one account ----------
 
 export type AccountScripts = ReturnType<typeof deriveScripts>
@@ -205,7 +223,7 @@ export async function createAccount(
     }
     save(r)
     progress('launch', 'done', res.hash)
-    await wait(6000) // let the wallet see its new change
+    await waitForWallet(owner, res.hash)
   }
 
   // 2. The account itself, with its rules registered.
@@ -231,7 +249,7 @@ export async function createAccount(
     r = { ...r, steps: { ...r.steps, mint: res.hash } }
     save(r)
     progress('mint', 'done', res.hash)
-    await wait(6000)
+    await waitForWallet(owner, res.hash)
   }
 
   // 3. The first deposit.
@@ -321,9 +339,13 @@ export async function agentPay(
     return { ok: true, hash: res.hash, period: w.period, accSpend: w.accSpend }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    console.warn('[huar] agent payment refused:', msg)
     const overCap = w.accSpend > BigInt(r.capLovelace)
-    if (overCap) return { ok: false, rule: 'cap', after: w.accSpend }
-    return { ok: false, rule: /fee/i.test(msg) ? 'fee' : 'ledger', reason: shortError(msg) }
+    // The evaluator names the script that failed: that is the rule that refused.
+    if (msg.includes(s.capHash)) return { ok: false, rule: 'cap', after: w.accSpend }
+    if (msg.includes(s.feeHash)) return { ok: false, rule: 'fee', reason: shortError(msg) }
+    if (overCap && /script evaluation failed/i.test(msg)) return { ok: false, rule: 'cap', after: w.accSpend }
+    return { ok: false, rule: 'ledger', reason: shortError(msg) }
   }
 }
 
