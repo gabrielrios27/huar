@@ -1,0 +1,22 @@
+# Huar dApp (React + Vite + MeshJS) against Cardano Preprod.
+
+default:
+    @just --list
+
+# Install dependencies from the lockfile when they are missing.
+install:
+    @test -f node_modules/.package-lock.json || npm ci --no-audit --no-fund
+
+# Type-check and bundle the app into dist/.
+build: install
+    npm run build
+
+# No unit tests yet: the type-check in `build` is the gate.
+test: build
+
+# Serve the app on http://localhost:5173 (Koios is proxied by the dev server).
+dev: install
+    npm run dev
+
+clean:
+    rm -rf dist node_modules/.vite

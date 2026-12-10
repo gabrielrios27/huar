@@ -1,0 +1,434 @@
+import {
+  feeCapScript,
+  launchParts,
+  lovelaceSpendingPeriodLimitScript,
+  SETTINGS_TOKEN_NAME,
+  type SettingsDatum,
+  settingsScript,
+  settingsScriptAddress,
+  smartWalletScript,
+  smartWalletScriptAddress,
+  spendingPeriodStateToData,
+  type WalletDatum,
+  walletCloseParts,
+  walletConfigToData,
+  walletDepositParts,
+  walletMintParts,
+  walletSpendParts,
+} from '@contracts-library/meshjs'
+import {
+  type Asset,
+  deserializeAddress,
+  deserializeDatum,
+  MeshWallet,
+  output,
+  type PartEntry,
+  type Payer,
+  resolveScriptHash,
+  TxBuilder,
+  type UTxO,
+} from '@meshsdk/core'
+
+import { NETWORK, NETWORK_ID, provider } from './provider'
+import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
+import type { OwnerWallet } from './wallet'
+
+export const ADA = 1_000_000n
+export const ACCOUNT_TOKEN_NAME = '4855415241434354' // "HUARACCT"
+export const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+export const AGENT_FUEL = 12n * ADA // pays the agent's fees and collateral
+
+const builder = new TxBuilder({ network: NETWORK, provider })
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// ---------- small helpers ----------
+
+export const lovelaceOf = (amount: Asset[]): bigint =>
+  amount.filter((a) => a.unit === 'lovelace').reduce((s, a) => s + BigInt(a.quantity), 0n)
+
+const minusLovelace = (amount: Asset[], l: bigint): Asset[] =>
+  amount.map((a) => (a.unit === 'lovelace' ? { unit: 'lovelace', quantity: (BigInt(a.quantity) - l).toString() } : a))
+
+const refOf = (u: UTxO): Ref => ({ txHash: u.input.txHash, outputIndex: u.input.outputIndex })
+
+export async function balanceAt(address: string): Promise<bigint> {
+  const utxos = await provider.fetchAddressUTxOs(address)
+  return utxos.reduce((s, u) => s + lovelaceOf(u.output.amount), 0n)
+}
+
+/** Wait until the chain indexer serves the outputs of `txHash`. */
+export async function waitForTx(txHash: string, timeoutMs = 300_000): Promise<UTxO[]> {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const utxos = await provider.fetchUTxOs(txHash)
+      if (utxos.length > 0) return utxos
+    } catch {
+      // not indexed yet
+    }
+    await wait(4000)
+  }
+  throw new Error('The transaction was sent but is taking too long to confirm. Check it in the explorer.')
+}
+
+type Signer = Payer
+
+async function run(parts: PartEntry[], payer: Signer, onSigned?: (hash: string) => void): Promise<{ hash: string; utxos: UTxO[] }> {
+  const built = await builder.build(parts, { payer })
+  await built.sign()
+  await built.submit()
+  onSigned?.(built.txHash)
+  const utxos = await waitForTx(built.txHash)
+  return { hash: built.txHash, utxos }
+}
+
+/**
+ * Wait until the owner's wallet lists an output of `txHash`. Browser wallets
+ * sync on their own schedule; building the next transaction before they see
+ * the last one makes them spend inputs that are already gone.
+ */
+export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutMs = 120_000): Promise<void> {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const utxos = await owner.mesh.getUtxos()
+      if (utxos.some((u) => u.input.txHash === txHash)) return
+    } catch {
+      // the wallet is busy; ask again
+    }
+    await wait(3000)
+  }
+}
+
+// ---------- the scripts of one account ----------
+
+export type AccountScripts = ReturnType<typeof deriveScripts>
+
+export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
+  if (!r.settingsSeed || !r.accountSeed) throw new Error('Account seeds are missing')
+  const owner = { kind: 'key' as const, hash: r.ownerKeyHash }
+  const settings = settingsScript({
+    seedUtxo: r.settingsSeed,
+    proposeAuth: owner,
+    applyAuth: owner,
+    applyDelay: 0,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  })
+  const settingsAddress = settingsScriptAddress(settings, NETWORK_ID)
+  const account = smartWalletScript({
+    seedUtxo: r.accountSeed,
+    settingsPolicy: resolveScriptHash(settings.code, settings.version),
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+    walletTokenName: ACCOUNT_TOKEN_NAME,
+    admin: owner,
+  })
+  const accountHash = resolveScriptHash(account.code, account.version)
+  const accountAddress = smartWalletScriptAddress(account, NETWORK_ID)
+  const pinned = { wallet: { kind: 'script' as const, hash: accountHash }, walletTokenName: ACCOUNT_TOKEN_NAME }
+  const cap = lovelaceSpendingPeriodLimitScript({ ...pinned, interval: r.periodMs, maxSpend: Number(r.capLovelace) })
+  const fee = feeCapScript({ ...pinned, maxFee: Number(r.maxFeeLovelace) })
+  const capHash = resolveScriptHash(cap.code, cap.version)
+  const feeHash = resolveScriptHash(fee.code, fee.version)
+  const datumWith = (period: number, accSpend: number): WalletDatum => ({
+    spenders: [
+      { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
+      { scriptHash: feeHash, data: 0 },
+    ],
+    depositors: [],
+  })
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules: [cap, fee], capHash, feeHash, datumWith, agentKeyHash }
+}
+
+/** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
+export const serialOf = (accountHash: string) =>
+  `HU-${accountHash.slice(0, 4)}-${accountHash.slice(4, 8)}`.toUpperCase()
+
+// ---------- the agent (operator) key, held in this browser ----------
+
+export function newAgentWords(): string[] {
+  const brewed = MeshWallet.brew()
+  return Array.isArray(brewed) ? brewed : String(brewed).split(' ')
+}
+
+const agents = new Map<string, Promise<{ wallet: MeshWallet; address: string; keyHash: string }>>()
+
+export function agentOf(words: string[]) {
+  const id = words.join(' ')
+  let found = agents.get(id)
+  if (!found) {
+    found = (async () => {
+      const wallet = new MeshWallet({ networkId: NETWORK_ID, fetcher: provider, submitter: provider, key: { type: 'mnemonic', words } })
+      await wallet.init()
+      const address = await wallet.getChangeAddress()
+      return { wallet, address, keyHash: deserializeAddress(address).pubKeyHash }
+    })()
+    agents.set(id, found)
+  }
+  return found
+}
+
+// ---------- creating an account: three signatures ----------
+
+export type Progress = (step: 'launch' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
+
+function pickSeed(utxos: UTxO[], avoid?: Ref): UTxO {
+  const ok = utxos.filter((u) => !(avoid && u.input.txHash === avoid.txHash && u.input.outputIndex === avoid.outputIndex))
+  const pure = ok.filter((u) => u.output.amount.length === 1).sort((a, b) => (lovelaceOf(b.output.amount) > lovelaceOf(a.output.amount) ? 1 : -1))
+  const seed = pure[0] ?? ok[0]
+  if (!seed) throw new Error('Your wallet has no spendable funds on Preprod. Get test ADA from the faucet first.')
+  return seed
+}
+
+export async function createAccount(
+  r: AccountRecord,
+  owner: OwnerWallet,
+  save: (r: AccountRecord) => void,
+  progress: Progress,
+): Promise<AccountRecord> {
+  const agent = await agentOf(r.agentWords)
+  r = { ...r, status: 'creating' }
+  save(r)
+
+  // 1. The rulebook (settings): the agent is the only operator. The same
+  //    transaction gives the agent the ADA it needs for its own fees.
+  if (!r.steps.launch) {
+    progress('launch', 'sign')
+    const seed = pickSeed(await owner.mesh.getUtxos())
+    const settings = settingsScript({
+      seedUtxo: seed.input,
+      proposeAuth: { kind: 'key', hash: r.ownerKeyHash },
+      applyAuth: { kind: 'key', hash: r.ownerKeyHash },
+      applyDelay: 0,
+      settingsTokenName: SETTINGS_TOKEN_NAME,
+    })
+    const settingsAddress = settingsScriptAddress(settings, NETWORK_ID)
+    const datum: SettingsDatum = {
+      current: walletConfigToData({ members: [agent.keyHash], threshold: 1 }),
+      next: null,
+      nextApply: null,
+    }
+    const parts = [
+      ...launchParts({ script: settings, seedUtxo: seed, datum, applyAuth: { kind: 'key', hash: r.ownerKeyHash } }),
+      output({ address: agent.address, value: { lovelace: AGENT_FUEL }, label: 'agent-fuel' }),
+    ]
+    const res = await run(parts, owner.api, (h) => progress('launch', 'confirm', h))
+    const settingsUtxo = res.utxos.find((u) => u.output.address === settingsAddress)
+    const change = res.utxos.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
+    if (!settingsUtxo) throw new Error('The rulebook output was not found on chain.')
+    r = {
+      ...r,
+      settingsSeed: refOf(seed),
+      settingsRef: refOf(settingsUtxo),
+      accountSeed: change ? refOf(change) : undefined,
+      steps: { ...r.steps, launch: res.hash },
+    }
+    save(r)
+    progress('launch', 'done', res.hash)
+    await waitForWallet(owner, res.hash)
+  }
+
+  // 2. The account itself, with its rules registered.
+  if (!r.steps.mint) {
+    progress('mint', 'sign')
+    let seedUtxo: UTxO | undefined
+    if (r.accountSeed) {
+      seedUtxo = (await provider.fetchUTxOs(r.accountSeed.txHash)).find((u) => u.input.outputIndex === r.accountSeed!.outputIndex)
+    }
+    if (!seedUtxo) seedUtxo = pickSeed(await provider.fetchAddressUTxOs(owner.address), r.settingsSeed)
+    r = { ...r, accountSeed: refOf(seedUtxo) }
+    const s = deriveScripts(r, agent.keyHash)
+    const parts = walletMintParts({
+      script: s.account,
+      walletTokenName: ACCOUNT_TOKEN_NAME,
+      seedUtxo,
+      datum: s.datumWith(0, 0),
+      admin: s.owner,
+      registerScripts: s.rules,
+      networkId: NETWORK_ID,
+    })
+    const res = await run(parts, owner.api, (h) => progress('mint', 'confirm', h))
+    r = { ...r, steps: { ...r.steps, mint: res.hash } }
+    save(r)
+    progress('mint', 'done', res.hash)
+    await waitForWallet(owner, res.hash)
+  }
+
+  // 3. The first deposit.
+  if (!r.steps.deposit) {
+    progress('deposit', 'sign')
+    const s = deriveScripts(r, agent.keyHash)
+    const accountUtxo = await findAccountUtxo(s)
+    if (!accountUtxo) throw new Error('The account was not found on chain yet. Try again in a moment.')
+    const parts = walletDepositParts({
+      script: s.account,
+      walletUtxo: accountUtxo,
+      datum: s.datumWith(0, 0),
+      deposit: [{ unit: 'lovelace', quantity: r.depositLovelace }],
+    })
+    const res = await run(parts, owner.api, (h) => progress('deposit', 'confirm', h))
+    r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash } }
+    save(r)
+    progress('deposit', 'done', res.hash)
+  }
+  return r
+}
+
+export type CapState = { period: number; accSpend: bigint }
+
+/** The weekly-cap state as the account's datum on chain records it. */
+export function readCapState(u: UTxO, capHash: string): CapState | null {
+  try {
+    if (!u.output.plutusData) return null
+    type D = { constructor?: bigint; fields?: D[]; map?: { k: D; v: D }[]; bytes?: string; int?: bigint }
+    const d = deserializeDatum<D>(u.output.plutusData)
+    const entry = d.fields?.[0]?.map?.find((e) => e.k.bytes === capHash)
+    const f = entry?.v.fields
+    if (!f || f.length < 2) return null
+    return { period: Number(f[0].int), accSpend: BigInt(f[1].int ?? 0) }
+  } catch {
+    return null
+  }
+}
+
+export async function findAccountUtxo(s: AccountScripts): Promise<UTxO | undefined> {
+  const unit = s.accountHash + ACCOUNT_TOKEN_NAME
+  const utxos = await provider.fetchAddressUTxOs(s.accountAddress)
+  return utxos.find((u) => u.output.amount.some((a) => a.unit === unit))
+}
+
+// ---------- deposits ----------
+
+export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+  const agent = await agentOf(r.agentWords)
+  const s = deriveScripts(r, agent.keyHash)
+  const accountUtxo = await findAccountUtxo(s)
+  if (!accountUtxo) throw new Error('The account was not found on chain.')
+  const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
+  const datum = s.datumWith(st.period, Number(st.accSpend))
+  const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
+  return (await run(parts, owner.api, onSigned)).hash
+}
+
+// ---------- the agent pays ----------
+
+export type PayOutcome =
+  | { ok: true; hash: string; period: number; accSpend: bigint }
+  | { ok: false; rule: RefusalRule; reason?: string; after?: bigint }
+
+/** What the cap rule will hold after paying `lovelace` now, from a cap state. */
+export function capAfter(state: { period: number; accSpend: bigint }, periodMs: number, lovelace: bigint, now = Date.now()) {
+  const from = now - 60_000
+  const period = (Math.floor(from / periodMs) + 1) * periodMs
+  const spentBefore = state.period === period ? state.accSpend : 0n
+  return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
+}
+
+export async function agentPay(
+  r: AccountRecord,
+  payee: string,
+  lovelace: bigint,
+  onSigned: (h: string) => void,
+): Promise<PayOutcome> {
+  const agent = await agentOf(r.agentWords)
+  const s = deriveScripts(r, agent.keyHash)
+  const [accountUtxo, settingsUtxo] = await Promise.all([
+    findAccountUtxo(s),
+    provider.fetchUTxOs(r.settingsRef!.txHash).then((us) => us.find((u) => u.input.outputIndex === r.settingsRef!.outputIndex)),
+  ])
+  if (!accountUtxo || !settingsUtxo) throw new Error('The account or its rulebook was not found on chain.')
+  // The chain is the source of truth for what was spent this week.
+  const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
+  const w = capAfter(state, r.periodMs, lovelace)
+  if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
+    return { ok: false, rule: 'balance' }
+  }
+  const parts = walletSpendParts({
+    script: s.account,
+    walletUtxo: accountUtxo,
+    settingsUtxo,
+    datum: s.datumWith(w.period, Number(w.accSpend)),
+    payoutAddress: payee,
+    payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
+    changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
+    signers: [agent.keyHash],
+    spenderScripts: s.rules,
+    validFrom: w.from,
+    validUntil: w.until,
+  })
+  try {
+    const res = await run(parts, agent.wallet, onSigned)
+    return { ok: true, hash: res.hash, period: w.period, accSpend: w.accSpend }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn('[huar] agent payment refused:', msg)
+    const overCap = w.accSpend > BigInt(r.capLovelace)
+    // The evaluator names the script that failed: that is the rule that refused.
+    if (msg.includes(s.capHash)) return { ok: false, rule: 'cap', after: w.accSpend }
+    if (msg.includes(s.feeHash)) return { ok: false, rule: 'fee', reason: shortError(msg) }
+    if (overCap && /script evaluation failed/i.test(msg)) return { ok: false, rule: 'cap', after: w.accSpend }
+    return { ok: false, rule: 'ledger', reason: shortError(msg) }
+  }
+}
+
+// ---------- the agent's own ADA (fees and collateral) ----------
+
+/** The owner sends the agent ADA for its fees. */
+export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+  const agent = await agentOf(r.agentWords)
+  return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
+}
+
+/** The agent returns what it has left to `to` (after the account is closed). */
+export async function sweepAgent(r: AccountRecord, to: string): Promise<string | null> {
+  const agent = await agentOf(r.agentWords)
+  const have = await balanceAt(agent.address)
+  if (have < 2n * ADA) return null
+  const parts = [output({ address: to, value: { lovelace: have - 1_500_000n } })]
+  return (await run(parts, agent.wallet)).hash
+}
+
+// ---------- emergency close ----------
+
+export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<string> {
+  const agent = await agentOf(r.agentWords)
+  const s = deriveScripts(r, agent.keyHash)
+  const accountUtxo = await findAccountUtxo(s)
+  if (!accountUtxo) throw new Error('The account was not found on chain.')
+  const parts = walletCloseParts({
+    script: s.account,
+    walletTokenName: ACCOUNT_TOKEN_NAME,
+    walletUtxo: accountUtxo,
+    admin: s.owner,
+    deregisterScripts: s.rules,
+  })
+  return (await run(parts, owner.api, onSigned)).hash
+}
+
+// ---------- formatting ----------
+
+export function fmtAda(lovelace: bigint, digits = 2): string {
+  const neg = lovelace < 0n
+  const v = neg ? -lovelace : lovelace
+  const whole = v / ADA
+  const frac = (v % ADA).toString().padStart(6, '0').slice(0, digits)
+  const w = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${neg ? '−' : ''}${w}${digits ? '.' + frac : ''}`
+}
+
+export function shortError(msg: string): string {
+  const line = msg.split('\n').find((l) => l.trim()) ?? msg
+  return line.length > 220 ? line.slice(0, 217) + '…' : line
+}
+
+export function newPayment(r: AccountRecord, serialBase: string, payee: string, payeeLabel: string, lovelace: bigint): Payment {
+  const n = r.payments.length + 1
+  return {
+    id: crypto.randomUUID(),
+    serial: `${serialBase}·${n.toString().padStart(4, '0')}`,
+    lovelace: lovelace.toString(),
+    payee,
+    payeeLabel,
+    at: Date.now(),
+    status: 'signing',
+  }
+}

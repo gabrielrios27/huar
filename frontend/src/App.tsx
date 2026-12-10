@@ -1,0 +1,984 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import {
+  ADA,
+  agentOf,
+  agentPay,
+  AGENT_FUEL,
+  balanceAt,
+  capAfter,
+  closeAccount,
+  createAccount,
+  deposit,
+  deriveScripts,
+  findAccountUtxo,
+  fmtAda,
+  lovelaceOf,
+  readCapState,
+  sweepAgent,
+  topUpAgent,
+  type CapState,
+  newAgentWords,
+  newPayment,
+  serialOf,
+  shortError,
+  WEEK_MS,
+} from './chain/huar'
+import { provider, providerName } from './chain/provider'
+import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
+import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
+import { type Key, type T, useI18n } from './i18n'
+import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
+import { Ledger } from './ui/Ledger'
+import { Mark } from './ui/Mark'
+import { AdaInput, AddrLink, Copy, Frame, Microprint, short, toLovelace, TxLink } from './ui/parts'
+import { Rosette } from './ui/Rosette'
+import './app.css'
+
+type Step = 'launch' | 'mint' | 'deposit'
+type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
+
+const STEPS: Step[] = ['launch', 'mint', 'deposit']
+
+const SUPPLIER_KEY = 'huar:v1:supplier'
+
+function supplierWords(): string[] {
+  const raw = localStorage.getItem(SUPPLIER_KEY)
+  if (raw) return JSON.parse(raw) as string[]
+  const w = newAgentWords()
+  localStorage.setItem(SUPPLIER_KEY, JSON.stringify(w))
+  return w
+}
+
+function untilReset(now: number) {
+  const next = (Math.floor(now / WEEK_MS) + 1) * WEEK_MS
+  const m = Math.max(0, Math.floor((next - now) / 60000))
+  const d = Math.floor(m / 1440)
+  const h = Math.floor((m % 1440) / 60)
+  return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+/** Payments left "signing" by a closed tab: settle them from the chain. */
+async function reconcile(r: AccountRecord): Promise<AccountRecord> {
+  const stale = r.payments.filter((p) => p.status === 'signing')
+  if (stale.length === 0) return r
+  const settled = await Promise.all(
+    r.payments.map(async (p) => {
+      if (p.status !== 'signing') return p
+      if (p.txHash) {
+        const outs = await provider.fetchUTxOs(p.txHash).catch(() => [])
+        if (outs.length > 0) return { ...p, status: 'paid' as const }
+      }
+      return { ...p, status: 'refused' as const, rule: 'notsent' as const, reason: 'INTERRUPTED' }
+    }),
+  )
+  return { ...r, payments: settled }
+}
+
+function friendly(e: unknown, t: T): string {
+  console.error('[huar]', e)
+  const msg = e instanceof Error ? e.message : typeof e === 'object' && e ? JSON.stringify(e) : String(e)
+  if (msg === 'MAINNET') return t('err.mainnet')
+  if (msg === 'NOT_PREPROD') return t('err.notpreprod')
+  if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
+  if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
+  return shortError(msg)
+}
+
+const stepsOf = (r: AccountRecord | null): Record<Step, StepState> => ({
+  launch: { phase: r?.steps.launch ? 'done' : 'idle', hash: r?.steps.launch },
+  mint: { phase: r?.steps.mint ? 'done' : 'idle', hash: r?.steps.mint },
+  deposit: { phase: r?.steps.deposit ? 'done' : 'idle', hash: r?.steps.deposit },
+})
+
+export default function App() {
+  const { t, lang, setLang } = useI18n()
+  const [wallets, setWallets] = useState<InstalledWallet[]>([])
+  const [owner, setOwner] = useState<OwnerWallet | null>(null)
+  const [connecting, setConnecting] = useState<string | null>(null)
+  const [record, setRecord] = useState<AccountRecord | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [issueError, setIssueError] = useState<string | null>(null)
+  const [tip, setTip] = useState<number | null>(null)
+  const [now, setNow] = useState(() => Date.now())
+
+  const [accountLovelace, setAccountLovelace] = useState<bigint | null>(null)
+  const [agentLovelace, setAgentLovelace] = useState<bigint | null>(null)
+  const [ownerLovelace, setOwnerLovelace] = useState<bigint | null>(null)
+  const [agentAddress, setAgentAddress] = useState<string>('')
+  const [agentKey, setAgentKey] = useState<string>('')
+  const [capState, setCapState] = useState<CapState | null>(null)
+  const [supplier, setSupplier] = useState<string>('')
+
+  const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
+  const [creating, setCreating] = useState(false)
+  const [shudder, setShudder] = useState(0)
+  const [flash, setFlash] = useState(0)
+
+  // ---- wallets in this browser (extensions inject late) ----
+  useEffect(() => {
+    const read = () => setWallets(installedWallets())
+    read()
+    const t1 = setTimeout(read, 400)
+    const t2 = setTimeout(read, 1500)
+    return () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+    }
+  }, [])
+
+  // ---- the chain is alive: latest block, and a clock ----
+  useEffect(() => {
+    let live = true
+    const read = () =>
+      provider
+        .fetchLatestBlock()
+        .then((b) => live && setTip(Number((b as { height?: number }).height ?? 0) || null))
+        .catch(() => undefined)
+    read()
+    const tm = setInterval(read, 20_000)
+    const c = setInterval(() => setNow(Date.now()), 15_000)
+    return () => {
+      live = false
+      clearInterval(tm)
+      clearInterval(c)
+    }
+  }, [])
+
+  useEffect(() => {
+    agentOf(supplierWords())
+      .then((a) => setSupplier(a.address))
+      .catch(() => undefined)
+  }, [])
+
+  const persist = useCallback((r: AccountRecord) => {
+    saveRecord(r)
+    setRecord(r)
+  }, [])
+
+  const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
+    try {
+      if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
+      if (!r) return
+      const agent = await agentOf(r.agentWords)
+      setAgentAddress(agent.address)
+      setAgentKey(agent.keyHash)
+      setAgentLovelace(await balanceAt(agent.address))
+      if (r.status === 'open' && r.settingsSeed && r.accountSeed) {
+        const sc = deriveScripts(r, agent.keyHash)
+        const u = await findAccountUtxo(sc)
+        setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
+        const st = u ? readCapState(u, sc.capHash) : null
+        if (st) setCapState(st)
+      }
+    } catch {
+      // the next refresh tries again
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!owner) return
+    refresh(record, owner)
+    const tm = setInterval(() => refresh(record, owner), 25_000)
+    return () => clearInterval(tm)
+  }, [owner, record, refresh])
+
+  async function connect(id: string) {
+    setError(null)
+    setConnecting(id)
+    try {
+      const o = await connectWallet(id)
+      // Preview and Preprod share network id 0: make sure the wallet's funds are on Preprod.
+      const [inWallet, onPreprod] = await Promise.all([o.mesh.getUtxos(), provider.fetchAddressUTxOs(o.address)])
+      if (inWallet.length > 0 && onPreprod.length === 0) throw new Error('NOT_PREPROD')
+      setOwner(o)
+      let r = loadRecord(o.keyHash)
+      if (r) r = await reconcile(r)
+      if (r) saveRecord(r)
+      setRecord(r)
+      setSteps(stepsOf(r))
+    } catch (e) {
+      setError(friendly(e, t))
+    } finally {
+      setConnecting(null)
+    }
+  }
+
+  function disconnect() {
+    setOwner(null)
+    setRecord(null)
+    setAccountLovelace(null)
+    setAgentLovelace(null)
+    setIssueError(null)
+  }
+
+  async function issue(cap: bigint, dep: bigint, fee: bigint) {
+    if (!owner) return
+    setIssueError(null)
+    setCreating(true)
+    const resumable = !!record && record.status !== 'closed' && !!record.steps.launch
+    let r: AccountRecord =
+      resumable && record
+        ? record
+        : {
+            ownerKeyHash: owner.keyHash,
+            agentWords: record && record.status !== 'closed' ? record.agentWords : newAgentWords(),
+            capLovelace: cap.toString(),
+            maxFeeLovelace: fee.toString(),
+            depositLovelace: dep.toString(),
+            periodMs: WEEK_MS,
+            steps: {},
+            status: 'draft',
+            period: 0,
+            accSpend: '0',
+            payments: [],
+            createdAt: Date.now(),
+          }
+    persist(r)
+    try {
+      r = await createAccount(r, owner, persist, (step, phase, hash) =>
+        setSteps((s) => ({ ...s, [step]: { phase, hash: hash ?? s[step].hash } })),
+      )
+      persist(r)
+      setFlash((f) => f + 1)
+      await refresh(r, owner)
+    } catch (e) {
+      setIssueError(friendly(e, t))
+      setSteps((s) => {
+        const next = { ...s }
+        for (const k of STEPS) if (next[k].phase === 'sign') next[k] = { phase: 'idle' }
+        return next
+      })
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function pay(payee: string, payeeLabel: string, amount: bigint) {
+    if (!record) return
+    const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
+    const p = newPayment(record, serialBase, payee, payeeLabel, amount)
+    let r: AccountRecord = { ...record, payments: [...record.payments, p] }
+    persist(r)
+    const update = (patch: Partial<Payment>) => {
+      r = { ...r, payments: r.payments.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) }
+      persist(r)
+    }
+    try {
+      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }))
+      if (out.ok) {
+        r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
+        setCapState({ period: out.period, accSpend: out.accSpend })
+        update({ status: 'paid', txHash: out.hash })
+        setFlash((f) => f + 1)
+      } else {
+        update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
+        setShudder((s) => s + 1)
+      }
+    } catch (e) {
+      update({ status: 'refused', rule: 'notsent', reason: friendly(e, t) })
+      setShudder((s) => s + 1)
+    }
+    refresh(r, owner)
+  }
+
+  async function addFunds(amount: bigint) {
+    if (!record || !owner) return
+    setError(null)
+    try {
+      await deposit(record, owner, amount, () => undefined)
+      setFlash((f) => f + 1)
+      await refresh(record, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
+  }
+
+  async function close() {
+    if (!record || !owner) return
+    setError(null)
+    try {
+      const hash = await closeAccount(record, owner, () => undefined)
+      persist({ ...record, status: 'closed', steps: { ...record.steps, close: hash } })
+      setAccountLovelace(0n)
+      // The agent's key is useless now: it returns its leftover fee ADA to the owner.
+      await sweepAgent(record, owner.address).catch(() => null)
+      await refresh(null, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
+  }
+
+  async function fuelAgent(amount: bigint) {
+    if (!record || !owner) return
+    setError(null)
+    try {
+      await topUpAgent(record, owner, amount, () => undefined)
+      await refresh(record, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
+  }
+
+  function startOver() {
+    if (!owner) return
+    forgetRecord(owner.keyHash)
+    setRecord(null)
+    setAccountLovelace(null)
+    setSteps(stepsOf(null))
+  }
+
+  const view: 'specimen' | 'issue' | 'open' | 'closed' = !owner
+    ? 'specimen'
+    : !record || record.status === 'draft' || record.status === 'creating'
+      ? 'issue'
+      : record.status === 'closed'
+        ? 'closed'
+        : 'open'
+
+  return (
+    <div className="shell" data-view={view}>
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="Huar">
+          <Mark />
+          <span className="wide">Huar</span>
+        </a>
+        <div className="net" title={`${t('foot.data')}: ${providerName}`}>
+          <i className="live" aria-hidden="true" />
+          <span>
+            Preprod
+            {tip ? (
+              <span className="muted">
+                {' '}
+                · {t('top.block')} {tip.toLocaleString(lang)}
+              </span>
+            ) : null}
+          </span>
+        </div>
+        <div className="lang" role="radiogroup" aria-label={t('top.lang')}>
+          {(['en', 'es'] as const).map((l) => (
+            <button key={l} type="button" role="radio" aria-checked={lang === l} onClick={() => setLang(l)}>
+              {l.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        {owner ? (
+          <div className="who">
+            {owner.icon && <img src={owner.icon} alt="" width={20} height={20} />}
+            <span className="who-addr">{short(owner.address, 10, 5)}</span>
+            {ownerLovelace !== null && <span className="muted who-bal">{fmtAda(ownerLovelace, 0)} ADA</span>}
+            <button type="button" className="btn ghost small" onClick={disconnect}>
+              {t('top.disconnect')}
+            </button>
+          </div>
+        ) : (
+          <span className="muted who-hint">{t('top.testnet')}</span>
+        )}
+      </header>
+
+      {error && (
+        <div className="alert" role="alert">
+          <b>{t('alert.title')}</b> {error}
+          <button type="button" className="alert-x" onClick={() => setError(null)} aria-label={t('alert.dismiss')}>
+            ×
+          </button>
+        </div>
+      )}
+
+      <main className="desk">
+        {view === 'specimen' && <Specimen wallets={wallets} connecting={connecting} onConnect={connect} />}
+        {view === 'issue' && owner && (
+          <Issue
+            owner={owner}
+            ownerLovelace={ownerLovelace}
+            record={record}
+            steps={steps}
+            creating={creating}
+            error={issueError}
+            onIssue={issue}
+          />
+        )}
+        {view === 'open' && record && (
+          <Open
+            record={record}
+            now={now}
+            accountLovelace={accountLovelace}
+            agentLovelace={agentLovelace}
+            agentAddress={agentAddress}
+            agentKey={agentKey}
+            capState={capState}
+            supplier={supplier}
+            shudder={shudder}
+            flash={flash}
+            onPay={pay}
+            onDeposit={addFunds}
+            onFuel={fuelAgent}
+            onClose={close}
+          />
+        )}
+        {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
+      </main>
+
+      <footer className="foot">
+        <span>{t('foot.built')}</span>
+        <span className="muted">
+          {t('foot.data')}: {providerName}
+        </span>
+      </footer>
+    </div>
+  )
+}
+
+// ============================================================
+// Not connected: a specimen note that shows how the account works.
+// ============================================================
+
+function Specimen({
+  wallets,
+  connecting,
+  onConnect,
+}: {
+  wallets: InstalledWallet[]
+  connecting: string | null
+  onConnect: (id: string) => void
+}) {
+  const { t } = useI18n()
+  const demo: Payment[] = [
+    { id: 'a', serial: 'HU-SPEC-IMEN·0001', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 2), status: 'paid' },
+    { id: 'b', serial: 'HU-SPEC-IMEN·0002', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 9), status: 'refused', rule: 'cap', after: String(24n * ADA) },
+  ]
+  return (
+    <>
+      <section className="note specimen" aria-labelledby="hero-title">
+        <Frame />
+        <div className="note-head">
+          <span className="caps">{t('note.kind')}</span>
+          <span className="serial-big">No. HU-SPEC-IMEN</span>
+        </div>
+        <div className="note-body">
+          <div className="note-rosette">
+            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA">
+              <span className="big">12.00</span>
+              <span className="of">{t('open.weekShort', { cap: '20.00' })}</span>
+            </Rosette>
+          </div>
+          <div className="note-copy">
+            <h1 id="hero-title" className="wide hero">
+              {t('hero.title')}
+            </h1>
+            <p className="lede">{t('hero.lede')}</p>
+            <div className="connect">
+              {wallets.length > 0 ? (
+                wallets.map((w) => (
+                  <button key={w.id} type="button" className="btn" onClick={() => onConnect(w.id)} disabled={connecting !== null}>
+                    {w.icon ? <img src={w.icon} alt="" width={20} height={20} /> : <IconWallet />}
+                    {connecting === w.id ? t('hero.waiting') : t('hero.connect', { name: w.name })}
+                  </button>
+                ))
+              ) : (
+                <p className="hint">
+                  {t('hero.nowallet.1')}{' '}
+                  <a href="https://www.lace.io" target="_blank" rel="noreferrer">
+                    Lace
+                  </a>
+                  {t('hero.nowallet.2')}{' '}
+                  <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">
+                    {t('hero.nowallet.faucet')}
+                  </a>
+                  .
+                </p>
+              )}
+            </div>
+            <p className="hint">{t('hero.foot')}</p>
+          </div>
+        </div>
+        <span className="overprint" aria-hidden="true">
+          {t('specimen')}
+        </span>
+      </section>
+      <Ledger payments={demo} cap={20n * ADA} specimen />
+    </>
+  )
+}
+
+// ============================================================
+// Connected, no account yet: issue one.
+// ============================================================
+
+function Issue({
+  owner,
+  ownerLovelace,
+  record,
+  steps,
+  creating,
+  error,
+  onIssue,
+}: {
+  owner: OwnerWallet
+  ownerLovelace: bigint | null
+  record: AccountRecord | null
+  steps: Record<Step, StepState>
+  creating: boolean
+  error: string | null
+  onIssue: (cap: bigint, dep: bigint, fee: bigint) => void
+}) {
+  const { t } = useI18n()
+  const started = !!record && (record.status === 'creating' || !!record.steps.launch)
+  const nextIdx = STEPS.findIndex((s) => steps[s].phase !== 'done')
+  const next = nextIdx === -1 ? 3 : nextIdx + 1
+  const [cap, setCap] = useState(record ? fmtAda(BigInt(record.capLovelace), 0) : '20')
+  const [dep, setDep] = useState(record ? fmtAda(BigInt(record.depositLovelace), 0).replace(/,/g, '') : '60')
+  const [fee, setFee] = useState(record ? fmtAda(BigInt(record.maxFeeLovelace), 0) : '3')
+  const capL = toLovelace(cap)
+  const depL = toLovelace(dep)
+  const feeL = toLovelace(fee)
+  const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + 10n * ADA
+  const low = !started && ownerLovelace !== null && ownerLovelace < needed
+  const valid = !!capL && capL >= ADA && !!depL && depL >= 5n * ADA && !!feeL && feeL >= ADA / 2n && feeL <= 10n * ADA
+  const stepName = (s: Step) => t(`step.${s}` as Key)
+
+  return (
+    <>
+      <section className="note issue" aria-labelledby="issue-title">
+        <Frame />
+        <div className="note-head">
+          <span className="caps">{t('note.unissued')}</span>
+          <span className="serial-big muted">{t('note.pending')}</span>
+        </div>
+        <div className="note-body">
+          <div className="note-rosette">
+            <Rosette spent={0} label={`${cap || 0} ADA`}>
+              <span className="big">{capL ? fmtAda(capL, 0) : '—'}</span>
+              <span className="of">{t('issue.cap')}</span>
+            </Rosette>
+          </div>
+          <form
+            className="note-copy"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (valid && capL && depL && feeL) onIssue(capL, depL, feeL)
+            }}
+          >
+            <h1 id="issue-title" className="wide title">
+              {t('issue.title')}
+            </h1>
+            <dl className="roles">
+              <div>
+                <dt>{t('issue.role.you')}</dt>
+                <dd>{t('issue.role.you.d')}</dd>
+              </div>
+              <div>
+                <dt>{t('issue.role.agent')}</dt>
+                <dd>{t('issue.role.agent.d')}</dd>
+              </div>
+              <div>
+                <dt>{t('issue.role.ledger')}</dt>
+                <dd>{t('issue.role.ledger.d')}</dd>
+              </div>
+            </dl>
+            <div className="fields">
+              <div className="field">
+                <label htmlFor="cap">{t('issue.cap')}</label>
+                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={!capL || capL < ADA} />
+              </div>
+              <div className="field">
+                <label htmlFor="dep">{t('issue.deposit')}</label>
+                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={!depL || depL < 5n * ADA} />
+              </div>
+              <div className="field">
+                <label htmlFor="fee">{t('issue.fee')}</label>
+                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={!feeL} />
+              </div>
+            </div>
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0) })}</p>}
+            {low && (
+              <p className="error-text">
+                {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}
+              </p>
+            )}
+            {started && !creating && next <= 3 && (
+              <div className="paused" role="status">
+                <b>{t('issue.paused.title', { n: next, step: stepName(STEPS[next - 1]) })}</b>{' '}
+                {error && <span className="paused-why">{error}</span>}
+                <p>{t('issue.paused.body', { n: next, wallet: owner.name })}</p>
+              </div>
+            )}
+            {error && !started && !creating && <p className="error-text">{error}</p>}
+            <div className="actions">
+              <button type="submit" className="btn" disabled={!valid || creating || low}>
+                <IconShield />
+                {creating ? t('issue.going') : started ? t('issue.resume', { n: next }) : t('issue.go')}
+              </button>
+            </div>
+          </form>
+        </div>
+        <ol className="steps" aria-label={t('issue.steps')}>
+          {STEPS.map((s, i) => {
+            const st = steps[s]
+            const stalled = !creating && started && i + 1 === next
+            return (
+              <li key={s} className={`ticket is-${stalled ? 'stalled' : st.phase}`}>
+                <span className="ticket-n">{i + 1}</span>
+                <div>
+                  <b>{stepName(s)}</b>
+                  <span className="ticket-state">
+                    {st.phase === 'sign'
+                      ? t('step.sign')
+                      : st.phase === 'confirm'
+                        ? t('step.confirm')
+                        : st.phase === 'done'
+                          ? t('step.done')
+                          : t(`step.${s}.d` as Key)}
+                  </span>
+                  {st.hash && <TxLink hash={st.hash} />}
+                </div>
+              </li>
+            )
+          })}
+        </ol>
+      </section>
+      <Ledger payments={[]} cap={capL ?? ADA} beforeIssue />
+    </>
+  )
+}
+
+// ============================================================
+// The open account: the note, the agent console, the ledger.
+// ============================================================
+
+function Open({
+  record,
+  now,
+  accountLovelace,
+  agentLovelace,
+  agentAddress,
+  agentKey,
+  capState,
+  supplier,
+  shudder,
+  flash,
+  onPay,
+  onDeposit,
+  onFuel,
+  onClose,
+}: {
+  record: AccountRecord
+  now: number
+  accountLovelace: bigint | null
+  agentLovelace: bigint | null
+  agentAddress: string
+  agentKey: string
+  capState: CapState | null
+  supplier: string
+  shudder: number
+  flash: number
+  onPay: (payee: string, label: string, amount: bigint) => Promise<void>
+  onDeposit: (amount: bigint) => Promise<void>
+  onFuel: (amount: bigint) => Promise<void>
+  onClose: () => Promise<void>
+}) {
+  const { t } = useI18n()
+  const cap = BigInt(record.capLovelace)
+  const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
+  const serial = scripts ? serialOf(scripts.accountHash) : '…'
+  const spent = capAfter(capState ?? { period: record.period, accSpend: BigInt(record.accSpend) }, record.periodMs, 0n, now).spentBefore
+  const lowFuel = agentLovelace !== null && agentLovelace < 7n * ADA
+  const [fuelBusy, setFuelBusy] = useState(false)
+  const busy = record.payments.some((p) => p.status === 'signing')
+
+  const [amount, setAmount] = useState('5')
+  const [payeeMode, setPayeeMode] = useState<'supplier' | 'custom'>('supplier')
+  const [custom, setCustom] = useState('')
+  const amountL = toLovelace(amount)
+  const after = spent + (amountL ?? 0n)
+  const over = after > cap
+  const payee = payeeMode === 'supplier' ? supplier : custom.trim()
+  const payeeOk = /^addr_test1[0-9a-z]{50,}$/.test(payee)
+
+  const [depAmt, setDepAmt] = useState('20')
+  const [depBusy, setDepBusy] = useState(false)
+  const [closeArm, setCloseArm] = useState(false)
+  const [closeBusy, setCloseBusy] = useState(false)
+  const noteRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!flash || !noteRef.current) return
+    const el = noteRef.current
+    el.classList.remove('sheen')
+    void el.offsetWidth
+    el.classList.add('sheen')
+  }, [flash])
+
+  return (
+    <>
+      <section className="note open" ref={noteRef} aria-labelledby="acct-title">
+        <Frame />
+        <div className="note-head">
+          <h1 id="acct-title" className="caps">
+            {t('note.kind')}
+          </h1>
+          <span className="serial-big">No. {serial}</span>
+        </div>
+        <div className="note-body">
+          <div className="note-rosette">
+            <Rosette
+              spent={Number(spent) / Number(cap)}
+              preview={amountL ? Number(amountL) / Number(cap) : 0}
+              shudder={shudder}
+              serial={serial}
+              label={`${fmtAda(spent)} / ${fmtAda(cap)} ADA`}
+            >
+              <span className="big">{fmtAda(spent)}</span>
+              <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
+            </Rosette>
+            {amountL && amountL > 0n ? (
+              <p className={`resets preview-cap ${over ? 'is-over' : ''}`}>{t('open.previewCap', { x: fmtAda(amountL) })}</p>
+            ) : (
+              <p className="resets muted">{t('open.resets', { t: untilReset(now) })}</p>
+            )}
+          </div>
+          <div className="note-copy">
+            <div className="holds">
+              <span className="caps muted">{t('open.holds')}</span>
+              <span className="holds-amt">
+                {accountLovelace === null ? '…' : fmtAda(accountLovelace)}
+                <small>ADA</small>
+              </span>
+            </div>
+            <Microprint />
+            <dl className="mandate">
+              <div>
+                <dt>{t('rule.cap')}</dt>
+                <dd>{t('rule.cap.d', { cap: fmtAda(cap) })}</dd>
+              </div>
+              <div>
+                <dt>{t('rule.fee')}</dt>
+                <dd>{t('rule.fee.d', { fee: fmtAda(BigInt(record.maxFeeLovelace)) })}</dd>
+              </div>
+              <div>
+                <dt>{t('rule.op')}</dt>
+                <dd>
+                  {t('rule.op.d', { key: short(agentKey, 6, 4) })}
+                  <span className="muted block">{t('rule.op.held')}</span>
+                </dd>
+              </div>
+              <div className="unset">
+                <dt>{t('rule.unset')}</dt>
+                <dd>{t('rule.unset.d')}</dd>
+              </div>
+              <div className="close-row">
+                <dt>{t('rule.close')}</dt>
+                <dd>
+                  <span>{t('rule.close.d')}</span>
+                  {closeArm ? (
+                    <span className="arm">
+                      <button
+                        type="button"
+                        className="btn danger small"
+                        disabled={closeBusy || busy}
+                        onClick={async () => {
+                          setCloseBusy(true)
+                          await onClose()
+                          setCloseBusy(false)
+                          setCloseArm(false)
+                        }}
+                      >
+                        <IconLock />
+                        {closeBusy ? t('open.closing') : t('open.close.confirm')}
+                      </button>
+                      <button type="button" className="btn ghost small" onClick={() => setCloseArm(false)} disabled={closeBusy}>
+                        {t('open.keep')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn ghost small close-btn" onClick={() => setCloseArm(true)}>
+                      <IconLock /> {t('open.close')}
+                    </button>
+                  )}
+                </dd>
+              </div>
+            </dl>
+            <div className="note-actions">
+              <div className="inline-dep">
+                <AdaInput id="dep-more" label={t('open.deposit.label')} value={depAmt} onChange={setDepAmt} disabled={depBusy} />
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={depBusy || !toLovelace(depAmt)}
+                  onClick={async () => {
+                    const v = toLovelace(depAmt)
+                    if (!v) return
+                    setDepBusy(true)
+                    await onDeposit(v)
+                    setDepBusy(false)
+                  }}
+                >
+                  {depBusy ? t('open.depositing') : t('open.deposit')}
+                </button>
+              </div>
+              <a className="btn" href="#console-title" onClick={(e) => {
+                e.preventDefault()
+                document.getElementById('console-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                setTimeout(() => document.getElementById('amt')?.focus({ preventScroll: true }), 450)
+              }}>
+                <IconAgent /> {t('open.tryPay')}
+              </a>
+            </div>
+            {scripts && (
+              <p className="hint addr">
+                {t('open.address')} <AddrLink address={scripts.accountAddress} />
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className="console" aria-labelledby="console-title">
+        <div className="console-head">
+          <h2 id="console-title" className="wide">
+            <IconAgent /> {t('console.title')}
+          </h2>
+          <p className="muted">{t('console.lede')}</p>
+        </div>
+        <div className="console-grid">
+          <div className="field">
+            <span className="label">{t('console.payto')}</span>
+            <div className="seg" role="radiogroup" aria-label={t('console.payto')}>
+              <button type="button" role="radio" aria-checked={payeeMode === 'supplier'} onClick={() => setPayeeMode('supplier')}>
+                {t('console.supplier')}
+              </button>
+              <button type="button" role="radio" aria-checked={payeeMode === 'custom'} onClick={() => setPayeeMode('custom')}>
+                {t('console.other')}
+              </button>
+            </div>
+            {payeeMode === 'supplier' ? (
+              <span className="hint">
+                {t('console.supplier.d')} {supplier && <AddrLink address={supplier} />}
+              </span>
+            ) : (
+              <div className="input">
+                <input
+                  aria-label={t('console.other')}
+                  placeholder="addr_test1…"
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="amt">{t('console.amount')}</label>
+            <AdaInput id="amt" value={amount} onChange={setAmount} disabled={busy} invalid={!amountL} />
+            <div className="chips">
+              <button type="button" onClick={() => setAmount('5')}>
+                5 ADA
+              </button>
+              {cap > spent && (
+                <button type="button" onClick={() => setAmount(fmtAda(cap - spent).replace(/,/g, ''))}>
+                  {t('console.rest')}
+                </button>
+              )}
+              <button type="button" className="over" onClick={() => setAmount(fmtAda(cap - spent + 2n * ADA).replace(/,/g, ''))}>
+                {t('console.over')}
+              </button>
+            </div>
+          </div>
+          <div className="verdict" data-over={over || undefined} aria-live="polite">
+            {amountL ? (
+              over ? (
+                <>
+                  <b>{t('console.overBy', { x: fmtAda(after - cap) })}</b> {t('console.overBy.d')}
+                </>
+              ) : (
+                <>
+                  <b>{t('console.within')}</b> {t('console.within.d', { after: fmtAda(after), cap: fmtAda(cap) })}
+                </>
+              )
+            ) : (
+              t('console.enter')
+            )}
+          </div>
+          <div className="console-actions">
+            <button
+              type="button"
+              className={`btn ${over ? 'danger' : ''}`}
+              disabled={busy || !amountL || !payeeOk || (agentLovelace !== null && agentLovelace < 6n * ADA)}
+              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? 'console.supplier' : 'console.custom', amountL)}
+            >
+              {busy ? t('console.sending') : t('console.send')}
+              {!busy && <IconArrow />}
+            </button>
+            <span className={`hint ${lowFuel ? 'warn' : ''}`}>
+              {t('console.fuel', { x: agentLovelace === null ? '…' : fmtAda(agentLovelace) })}
+              {agentAddress && <Copy text={agentAddress} label={t('console.copy')} />}
+            </span>
+            {lowFuel && (
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={fuelBusy}
+                onClick={async () => {
+                  setFuelBusy(true)
+                  await onFuel(10n * ADA)
+                  setFuelBusy(false)
+                }}
+              >
+                {fuelBusy ? t('console.fueling') : t('console.fuelUp')}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <Ledger payments={record.payments} cap={cap} />
+    </>
+  )
+}
+
+// ============================================================
+// Closed: the cancelled note.
+// ============================================================
+
+function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: () => void }) {
+  const { t } = useI18n()
+  return (
+    <>
+      <section className="note closed" aria-labelledby="closed-title">
+        <Frame />
+        <div className="note-head">
+          <span className="caps">{t('note.kind')}</span>
+          <span className="serial-big muted">{t('note.cancelled')}</span>
+        </div>
+        <div className="note-body">
+          <div className="note-rosette">
+            <Rosette spent={0} tone="specimen" label="0 ADA">
+              <span className="big">0.00</span>
+              <span className="of">{t('closed.left')}</span>
+            </Rosette>
+          </div>
+          <div className="note-copy">
+            <h1 id="closed-title" className="wide title">
+              {t('closed.title')}
+            </h1>
+            <p className="lede">{t('closed.lede')}</p>
+            {record.steps.close && (
+              <p className="hint">
+                {t('closed.tx')} <TxLink hash={record.steps.close} />
+              </p>
+            )}
+            <div className="actions">
+              <button type="button" className="btn" onClick={onStartOver}>
+                {t('closed.again')}
+              </button>
+            </div>
+          </div>
+        </div>
+        <span className="overprint cancelled" aria-hidden="true">
+          {t('note.cancelled')}
+        </span>
+      </section>
+      <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} />
+    </>
+  )
+}

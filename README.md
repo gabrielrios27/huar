@@ -40,6 +40,37 @@ just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
 ```
 
+## Frontend: the Huar dApp
+
+```bash
+just frontend   # http://localhost:5173, against Cardano Preprod
+```
+
+You need a CIP-30 browser wallet (Lace or Eternl) set to **Preprod** with some test ADA from the [faucet](https://docs.cardano.org/cardano-testnets/tools/faucet). The app reads the chain through Koios' public Preprod API with no key. For a higher rate limit, copy `frontend/.env.example` to `frontend/.env.local` and set your own `VITE_KOIOS_TOKEN` (free at [koios.rest](https://koios.rest)) or a Blockfrost Preprod `VITE_BLOCKFROST_KEY`. That file is ignored by git.
+
+What you can do in it:
+
+1. **Issue an account** (three signatures): a rulebook naming the agent as the only operator, the account with its weekly cap and fee cap, and a first deposit.
+2. **Pay as the agent** from the agent console. The agent is a key generated in your browser and stored in its local storage: a throwaway Preprod key, never use it for real funds. Payments inside the cap go through; a payment over the cap is refused when the transaction is evaluated against the scripts.
+3. **Close the account** at any moment: the owner gets everything back and the rules are deregistered.
+
+### A live account on Preprod
+
+Every account's scripts are parameterized by its owner, its agent and its rules, so each account has its own hashes. This is one issued from the dApp on 10 December 2026, with a weekly cap of 20 ADA and a fee cap of 3 ADA:
+
+| What | Value |
+|---|---|
+| Account address | [`addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk`](https://preprod.cexplorer.io/address/addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk) |
+| Account script hash, also the policy ID of its account token (`HUARACCT`) | `815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64` |
+| Weekly cap rule (`lovelace_spending_period_limit`) | `ecab3c1e322b360f508acc16824b5a25933fabe04d87fc5631e203f7` |
+| Fee cap rule (`fee_cap`) | `4b62c01fe68af2e8f69d1ac584a8cb8f2af943c49c0eb8997e5960fb` |
+| Rulebook (Settings) launch tx | [`5ab9d8ea…001c4b15`](https://preprod.cexplorer.io/tx/5ab9d8eaf202cc17c1a3ddea23fa01b1ef8eabb4e290ba62062804b6001c4b15) |
+| Account mint tx | [`46f4c8c8…39325645`](https://preprod.cexplorer.io/tx/46f4c8c8a9da913152c599cb61a46c644ca0a5af86f5f5a1e837eeee39325645) |
+| First deposit tx | [`c78f718a…374dd9ca`](https://preprod.cexplorer.io/tx/c78f718abb5b3999be6cf82ca2ecd67bdcc6c8ad2245278773ba1997374dd9ca) |
+| A 5 ADA payment by the agent, inside the cap | [`e9706159…57ffbdc8`](https://preprod.cexplorer.io/tx/e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8) |
+
+A 17 ADA payment that would have taken the week to 22 of 20 ADA was refused when the transaction was evaluated: the evaluator reported that the script `ecab3c1e…` failed. A refused payment is never submitted, so it has no transaction on chain.
+
 ## Development
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.

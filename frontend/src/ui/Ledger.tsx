@@ -1,0 +1,99 @@
+import { fmtAda } from '../chain/huar'
+import type { Payment } from '../chain/store'
+import { useI18n, type Key } from '../i18n'
+import { short, TxLink } from './parts'
+
+const RULE: Record<string, Key> = {
+  cap: 'why.cap',
+  fee: 'why.fee',
+  balance: 'why.balance',
+  ledger: 'why.ledger',
+  notsent: 'why.notsent',
+}
+
+// Labels saved before they were stored as keys.
+const LEGACY: Record<string, Key> = {
+  'Demo supplier': 'console.supplier',
+  'Proveedor de prueba': 'console.supplier',
+  'Custom address': 'console.custom',
+  'Dirección propia': 'console.custom',
+}
+
+export function Ledger({
+  payments,
+  cap,
+  specimen,
+  beforeIssue,
+}: {
+  payments: Payment[]
+  cap: bigint
+  specimen?: boolean
+  beforeIssue?: boolean
+}) {
+  const { t, lang } = useI18n()
+  const time = (ms: number) =>
+    new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ms)
+  const list = [...payments].reverse()
+  const label = (l: string) => (l.startsWith('console.') || l.startsWith('demo.') ? t(l as Key) : LEGACY[l] ? t(LEGACY[l]) : l)
+  return (
+    <aside className="ledger" aria-labelledby="ledger-title">
+      <header className="ledger-head">
+        <h2 id="ledger-title" className="wide">
+          {t('ledger.title')}
+        </h2>
+        <span className="muted count">
+          {specimen ? t('specimen') : payments.length === 1 ? t('ledger.entry') : t('ledger.entries', { n: payments.length })}
+        </span>
+      </header>
+      {list.length === 0 ? (
+        <p className="ledger-empty">{beforeIssue ? t('ledger.empty.issue') : t('ledger.empty')}</p>
+      ) : (
+        <ol className="stubs">
+          {list.map((p) => {
+            const amount = BigInt(p.lovelace)
+            const share = cap > 0n ? Math.min(1, Number((amount * 10000n) / cap) / 10000) : 0
+            const why =
+              p.rule === 'cap' && p.after
+                ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
+                : p.rule === 'balance'
+                  ? t('why.balance.d')
+                  : p.reason === 'INTERRUPTED'
+                    ? t('why.interrupted')
+                    : (p.reason ?? '')
+            return (
+              <li key={p.id} className={`stub is-${p.status}`}>
+                <div className="stub-top">
+                  <span className="serial">{p.serial}</span>
+                  <span className="when">{time(p.at)}</span>
+                </div>
+                <div className="stub-main">
+                  <span className="amt">
+                    <span className="num">{fmtAda(amount)}</span>
+                    <small> ADA</small>
+                  </span>
+                  <span className={`stamp stamp-${p.status}`}>
+                    {p.status === 'paid' ? t('stamp.paid') : p.status === 'refused' ? t('stamp.refused') : t('stamp.signing')}
+                  </span>
+                </div>
+                <div className="bar" aria-hidden="true">
+                  <i style={{ inlineSize: `${Math.max(2, share * 100)}%` }} />
+                </div>
+                <div className="stub-foot">
+                  <span>
+                    {t('ledger.to')} {label(p.payeeLabel)} <span className="muted">{short(p.payee, 10, 4)}</span>
+                  </span>
+                  {p.txHash && <TxLink hash={p.txHash}>{short(p.txHash, 6, 4)}</TxLink>}
+                </div>
+                {p.status === 'refused' && (
+                  <p className="why">
+                    <b>{p.rule ? t(RULE[p.rule] ?? 'why.ledger') : t('why.ledger')}.</b> {why}
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </aside>
+  )
+}
