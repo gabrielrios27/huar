@@ -728,7 +728,7 @@ function Open({
               serial={serial}
               label={`${fmtAda(spent)} / ${fmtAda(cap)} ADA`}
             >
-              <span className="big">{fmtAda(spent)}</span>
+              <span className="big engraved">{fmtAda(spent)}</span>
               <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
             </Rosette>
             {amountL && amountL > 0n ? (
@@ -741,7 +741,7 @@ function Open({
             <div className="holds">
               <span className="caps muted">{t('open.holds')}</span>
               <span className="holds-amt">
-                {accountLovelace === null ? '…' : fmtAda(accountLovelace)}
+                <span className="engraved">{accountLovelace === null ? '…' : fmtAda(accountLovelace)}</span>
                 <small>ADA</small>
               </span>
             </div>
