@@ -40,6 +40,20 @@ just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
 ```
 
+## Frontend: the Huar dApp
+
+```bash
+just frontend   # http://localhost:5173, against Cardano Preprod
+```
+
+You need a CIP-30 browser wallet (Lace or Eternl) set to **Preprod** with some test ADA from the [faucet](https://docs.cardano.org/cardano-testnets/tools/faucet). The app reads the chain through Koios' public Preprod API with no key. For a higher rate limit, copy `frontend/.env.example` to `frontend/.env.local` and set your own `VITE_KOIOS_TOKEN` (free at [koios.rest](https://koios.rest)) or a Blockfrost Preprod `VITE_BLOCKFROST_KEY`. That file is ignored by git.
+
+What you can do in it:
+
+1. **Issue an account** (three signatures): a rulebook naming the agent as the only operator, the account with its weekly cap and fee cap, and a first deposit.
+2. **Pay as the agent** from the agent console. The agent is a key generated in your browser and stored in its local storage: a throwaway Preprod key, never use it for real funds. Payments inside the cap go through; a payment over the cap is refused when the transaction is evaluated against the scripts.
+3. **Close the account** at any moment: the owner gets everything back and the rules are deregistered.
+
 ## Development
 
 `build`, `test`, and `clean` run from the top level. Some components also expose a long-running `dev` — a watch mode, a local devnet, or a REPL. Not every component has one (it's optional), so check with `just -f <dir>/Justfile --list` and run it directly, e.g. `just -f <dir>/Justfile dev`.

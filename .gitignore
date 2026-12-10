@@ -26,3 +26,6 @@ Thumbs.db
 
 # Yaci DevKit log written by devnet/scripts/devnet-test.sh
 .yaci-devnet.log
+
+# Design-tool working files
+.impeccable/

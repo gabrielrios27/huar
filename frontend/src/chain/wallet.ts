@@ -1,0 +1,41 @@
+import { BrowserWallet, deserializeAddress } from '@meshsdk/core'
+import type { Cip30WalletApi } from '@meshsdk/core'
+
+export type InstalledWallet = { id: string; name: string; icon: string }
+
+type InjectedWallet = { name: string; icon: string; apiVersion?: string; enable: () => Promise<Cip30WalletApi> }
+
+function injected(): Record<string, InjectedWallet> {
+  return ((window as unknown as { cardano?: Record<string, InjectedWallet> }).cardano ?? {})
+}
+
+/** CIP-30 wallets the browser exposes. */
+export function installedWallets(): InstalledWallet[] {
+  const seen = new Set<string>()
+  return Object.entries(injected())
+    .filter(([, w]) => w && typeof w.enable === 'function' && typeof w.name === 'string')
+    .filter(([, w]) => (seen.has(w.name) ? false : (seen.add(w.name), true)))
+    .map(([id, w]) => ({ id, name: w.name, icon: w.icon }))
+}
+
+export type OwnerWallet = {
+  id: string
+  name: string
+  icon: string
+  api: Cip30WalletApi
+  mesh: BrowserWallet
+  address: string
+  keyHash: string
+}
+
+export async function connectWallet(id: string): Promise<OwnerWallet> {
+  const w = injected()[id]
+  if (!w) throw new Error('That wallet is not installed in this browser.')
+  const api = await w.enable()
+  const mesh = await BrowserWallet.enable(id)
+  const networkId = await mesh.getNetworkId()
+  if (networkId !== 0) throw new Error('Your wallet is on mainnet. Switch it to the Preprod test network and connect again.')
+  const address = await mesh.getChangeAddress()
+  const keyHash = deserializeAddress(address).pubKeyHash
+  return { id, name: w.name, icon: w.icon, api, mesh, address, keyHash }
+}
