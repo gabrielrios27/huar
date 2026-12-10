@@ -147,6 +147,7 @@ h3 {
   font-variation-settings: 'wdth' 112;
   letter-spacing: 0.01em;
   cursor: pointer;
+  text-decoration: none;
   box-shadow: 0 1px 0 oklch(100% 0 0 / 0.25) inset, 0 6px 14px -8px oklch(30% 0.12 262 / 0.6);
   transition:
     background 200ms var(--ease),
@@ -335,4 +336,8 @@ h3 {
 
 .block {
   display: block;
+}
+
+a.btn:hover {
+  color: var(--fg);
 }

@@ -637,7 +637,7 @@ function Issue({
           })}
         </ol>
       </section>
-      <Ledger payments={[]} cap={capL ?? ADA} />
+      <Ledger payments={[]} cap={capL ?? ADA} beforeIssue />
     </>
   )
 }
@@ -725,12 +725,17 @@ function Open({
               spent={Number(spent) / Number(cap)}
               preview={amountL ? Number(amountL) / Number(cap) : 0}
               shudder={shudder}
+              serial={serial}
               label={`${fmtAda(spent)} / ${fmtAda(cap)} ADA`}
             >
               <span className="big">{fmtAda(spent)}</span>
               <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
             </Rosette>
-            <p className="resets muted">{t('open.resets', { t: untilReset(now) })}</p>
+            {amountL && amountL > 0n ? (
+              <p className={`resets preview-cap ${over ? 'is-over' : ''}`}>{t('open.previewCap', { x: fmtAda(amountL) })}</p>
+            ) : (
+              <p className="resets muted">{t('open.resets', { t: untilReset(now) })}</p>
+            )}
           </div>
           <div className="note-copy">
             <div className="holds">
@@ -758,16 +763,39 @@ function Open({
                 </dd>
               </div>
               <div className="unset">
-                <dt>{t('rule.payees')}</dt>
-                <dd>{t('rule.notyet')}</dd>
+                <dt>{t('rule.unset')}</dt>
+                <dd>{t('rule.unset.d')}</dd>
               </div>
-              <div className="unset">
-                <dt>{t('rule.cosign')}</dt>
-                <dd>{t('rule.notyet')}</dd>
-              </div>
-              <div>
+              <div className="close-row">
                 <dt>{t('rule.close')}</dt>
-                <dd>{t('rule.close.d')}</dd>
+                <dd>
+                  <span>{t('rule.close.d')}</span>
+                  {closeArm ? (
+                    <span className="arm">
+                      <button
+                        type="button"
+                        className="btn danger small"
+                        disabled={closeBusy || busy}
+                        onClick={async () => {
+                          setCloseBusy(true)
+                          await onClose()
+                          setCloseBusy(false)
+                          setCloseArm(false)
+                        }}
+                      >
+                        <IconLock />
+                        {closeBusy ? t('open.closing') : t('open.close.confirm')}
+                      </button>
+                      <button type="button" className="btn ghost small" onClick={() => setCloseArm(false)} disabled={closeBusy}>
+                        {t('open.keep')}
+                      </button>
+                    </span>
+                  ) : (
+                    <button type="button" className="btn ghost small close-btn" onClick={() => setCloseArm(true)}>
+                      <IconLock /> {t('open.close')}
+                    </button>
+                  )}
+                </dd>
               </div>
             </dl>
             <div className="note-actions">
@@ -788,31 +816,13 @@ function Open({
                   {depBusy ? t('open.depositing') : t('open.deposit')}
                 </button>
               </div>
-              {closeArm ? (
-                <div className="arm">
-                  <button
-                    type="button"
-                    className="btn danger"
-                    disabled={closeBusy || busy}
-                    onClick={async () => {
-                      setCloseBusy(true)
-                      await onClose()
-                      setCloseBusy(false)
-                      setCloseArm(false)
-                    }}
-                  >
-                    <IconLock />
-                    {closeBusy ? t('open.closing') : t('open.close.confirm')}
-                  </button>
-                  <button type="button" className="btn ghost" onClick={() => setCloseArm(false)} disabled={closeBusy}>
-                    {t('open.keep')}
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="btn ghost close-btn" onClick={() => setCloseArm(true)}>
-                  <IconLock /> {t('open.close')}
-                </button>
-              )}
+              <a className="btn" href="#console-title" onClick={(e) => {
+                e.preventDefault()
+                document.getElementById('console-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                setTimeout(() => document.getElementById('amt')?.focus({ preventScroll: true }), 450)
+              }}>
+                <IconAgent /> {t('open.tryPay')}
+              </a>
             </div>
             {scripts && (
               <p className="hint addr">
@@ -894,7 +904,7 @@ function Open({
               type="button"
               className={`btn ${over ? 'danger' : ''}`}
               disabled={busy || !amountL || !payeeOk || (agentLovelace !== null && agentLovelace < 6n * ADA)}
-              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? t('console.supplier') : t('console.custom'), amountL)}
+              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? 'console.supplier' : 'console.custom', amountL)}
             >
               {busy ? t('console.sending') : t('console.send')}
               {!busy && <IconArrow />}

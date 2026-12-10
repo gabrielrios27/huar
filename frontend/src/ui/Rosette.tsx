@@ -13,11 +13,13 @@ type Props = {
   shudder?: number
   children?: ReactNode
   label: string
+  /** The account serial, engraved in the edge ring. */
+  serial?: string
 }
 
 const C = 200
 
-export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, children, label }: Props) {
+export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, children, label, serial }: Props) {
   const id = useId().replace(/:/g, '')
   const band = useMemo(() => wovenBand(C, C, 166, 11, 40, 6), [])
   const band2 = useMemo(() => wovenBand(C, C, 140, 5, 60, 4), [])
@@ -93,7 +95,7 @@ export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, childre
         <circle cx={C} cy={C} r={94} className="disc" />
         <text className="micro">
           <textPath href={`#ring-${id}`} startOffset="0">
-            {'HUAR · WEEKLY CAP · ENFORCED ON CARDANO · HUNUC · '.repeat(4)}
+            {(serial ? `${serial} · WEEKLY CAP · ENFORCED ON CARDANO · ` : 'HUAR · WEEKLY CAP · ENFORCED ON CARDANO · HUNUC · ').repeat(4)}
           </textPath>
         </text>
 

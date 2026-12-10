@@ -310,7 +310,7 @@
 }
 
 .holds-amt {
-  font-size: clamp(2.6rem, 5vw, 4.25rem);
+  font-size: clamp(2.4rem, 4.2vw, 3.5rem);
   font-weight: 280;
   font-variation-settings: 'wdth' 112;
   letter-spacing: -0.035em;
@@ -351,7 +351,7 @@
   display: grid;
   grid-template-columns: 11rem 1fr;
   gap: 1rem;
-  padding: 0.55rem 0;
+  padding: 0.5rem 0;
   border-bottom: 1px solid var(--hair);
   font-size: 0.9375rem;
 }
@@ -380,6 +380,30 @@
   gap: 0.75rem;
   justify-content: space-between;
   align-items: center;
+  margin-top: 0.4rem;
+}
+
+.close-row dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.close-row .arm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.preview-cap {
+  color: var(--act);
+  font-weight: 600;
+}
+
+.preview-cap.is-over {
+  color: var(--refuse);
 }
 
 .inline-dep {
@@ -753,21 +777,24 @@
 .stubs {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 0.75rem;
   display: grid;
-  gap: 0.75rem;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+  background: oklch(97.5% 0.008 165);
 }
 
 .stub {
   position: relative;
-  padding: 0.85rem 1rem 0.85rem 1.3rem;
-  background: oklch(97.5% 0.008 165);
-  border: 1px solid var(--hair);
-  border-radius: 4px;
+  padding: 0.95rem 0.6rem 0.95rem 1.4rem;
   display: grid;
   gap: 0.4rem;
   animation: print-in 620ms var(--ease) backwards;
-  box-shadow: 0 8px 18px -16px oklch(30% 0.06 176 / 0.5);
+}
+
+/* one stub book: entries torn along a dashed perforation */
+.stub + .stub {
+  border-top: 1.5px dashed var(--hair-2);
 }
 
 /* perforation along the left edge */
@@ -778,8 +805,8 @@
   top: 0.5rem;
   bottom: 0.5rem;
   width: 3px;
-  background: radial-gradient(circle, var(--paper) 1.2px, transparent 1.5px) 0 0 / 3px 7px repeat-y;
-  box-shadow: 1px 0 0 var(--hair);
+  background: radial-gradient(circle, var(--hair-2) 1.1px, transparent 1.4px) 0 0 / 3px 7px repeat-y;
+  box-shadow: 3px 0 0 -2px var(--hair-2);
 }
 
 .stub-foot {

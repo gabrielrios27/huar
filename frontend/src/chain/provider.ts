@@ -9,7 +9,7 @@ const blockfrostKey = (import.meta.env.VITE_BLOCKFROST_KEY ?? '').trim()
 
 export type ChainProvider = KoiosProvider | BlockfrostProvider
 
-export const providerName = blockfrostKey ? 'Blockfrost' : koiosToken ? 'Koios (token)' : 'Koios (public)'
+export const providerName = blockfrostKey ? 'Blockfrost' : 'Koios'
 
 function koios(): KoiosProvider {
   // Same-origin proxy to https://preprod.koios.rest (see vite.config.ts).

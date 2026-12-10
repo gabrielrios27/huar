@@ -11,11 +11,30 @@ const RULE: Record<string, Key> = {
   notsent: 'why.notsent',
 }
 
-export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: bigint; specimen?: boolean }) {
+// Labels saved before they were stored as keys.
+const LEGACY: Record<string, Key> = {
+  'Demo supplier': 'console.supplier',
+  'Proveedor de prueba': 'console.supplier',
+  'Custom address': 'console.custom',
+  'Dirección propia': 'console.custom',
+}
+
+export function Ledger({
+  payments,
+  cap,
+  specimen,
+  beforeIssue,
+}: {
+  payments: Payment[]
+  cap: bigint
+  specimen?: boolean
+  beforeIssue?: boolean
+}) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
     new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ms)
   const list = [...payments].reverse()
+  const label = (l: string) => (l.startsWith('console.') || l.startsWith('demo.') ? t(l as Key) : LEGACY[l] ? t(LEGACY[l]) : l)
   return (
     <aside className="ledger" aria-labelledby="ledger-title">
       <header className="ledger-head">
@@ -27,7 +46,7 @@ export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: 
         </span>
       </header>
       {list.length === 0 ? (
-        <p className="ledger-empty">{t('ledger.empty')}</p>
+        <p className="ledger-empty">{beforeIssue ? t('ledger.empty.issue') : t('ledger.empty')}</p>
       ) : (
         <ol className="stubs">
           {list.map((p) => {
@@ -61,7 +80,7 @@ export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: 
                 </div>
                 <div className="stub-foot">
                   <span>
-                    {t('ledger.to')} {p.payeeLabel} <span className="muted">{short(p.payee, 6, 4)}</span>
+                    {t('ledger.to')} {label(p.payeeLabel)} <span className="muted">{short(p.payee, 10, 4)}</span>
                   </span>
                   {p.txHash && <TxLink hash={p.txHash}>{short(p.txHash, 6, 4)}</TxLink>}
                 </div>

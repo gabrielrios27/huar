@@ -14,7 +14,7 @@ const en = {
 
   'note.kind': 'Business account',
   'note.unissued': 'Business account · not issued yet',
-  'note.pending': 'No. pending',
+  'note.pending': 'No. ____-____',
   'note.cancelled': 'Cancelled',
   'specimen': 'Specimen',
 
@@ -60,7 +60,12 @@ const en = {
   'step.done': 'Confirmed',
 
   'open.holds': 'Holds',
-  'open.weekShort': 'of {cap} ADA this week',
+  'open.weekShort': 'spent of {cap} ADA this week',
+  'open.previewCap': 'Dashed arc: this payment, +{x} ADA',
+  'open.tryPay': 'Try a payment as the agent',
+  'rule.unset': 'Not set on this account',
+  'rule.unset.d': 'Approved payees · owner co-sign above a limit',
+  'ledger.empty.issue': 'Payments appear here once the account is issued, each one stamped PAID or REFUSED with the rule that decided it.',
   'open.resets': 'Cap resets in {t}',
   'rule.cap': 'Weekly cap',
   'rule.cap.d': '{cap} ADA, counted from Thursday 00:00 UTC',
@@ -152,7 +157,7 @@ const es: Record<Key, string> = {
 
   'note.kind': 'Cuenta empresarial',
   'note.unissued': 'Cuenta empresarial · sin emitir',
-  'note.pending': 'N.º pendiente',
+  'note.pending': 'N.º ____-____',
   'note.cancelled': 'Anulada',
   'specimen': 'Muestra',
 
@@ -198,7 +203,12 @@ const es: Record<Key, string> = {
   'step.done': 'Confirmado',
 
   'open.holds': 'Saldo',
-  'open.weekShort': 'de {cap} ADA esta semana',
+  'open.weekShort': 'gastados de {cap} ADA esta semana',
+  'open.previewCap': 'Arco punteado: este pago, +{x} ADA',
+  'open.tryPay': 'Probar un pago como agente',
+  'rule.unset': 'Sin configurar en esta cuenta',
+  'rule.unset.d': 'Destinatarios aprobados · co-firma del dueño sobre un límite',
+  'ledger.empty.issue': 'Los pagos aparecen aquí cuando la cuenta esté emitida, cada uno sellado PAGADO o RECHAZADO con la regla que lo decidió.',
   'open.resets': 'El tope se reinicia en {t}',
   'rule.cap': 'Tope semanal',
   'rule.cap.d': '{cap} ADA, desde el jueves 00:00 UTC',
