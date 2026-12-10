@@ -788,6 +788,7 @@
   position: relative;
   padding: 0.95rem 0.6rem 0.95rem 1.4rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
   animation: print-in 620ms var(--ease) backwards;
 }
