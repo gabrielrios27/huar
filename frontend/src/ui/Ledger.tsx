@@ -38,7 +38,9 @@ export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: 
                 ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
                 : p.rule === 'balance'
                   ? t('why.balance.d')
-                  : (p.reason ?? '')
+                  : p.reason === 'INTERRUPTED'
+                    ? t('why.interrupted')
+                    : (p.reason ?? '')
             return (
               <li key={p.id} className={`stub is-${p.status}`}>
                 <div className="stub-top">

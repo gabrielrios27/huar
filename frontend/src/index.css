@@ -327,3 +327,12 @@ h3 {
     transition-duration: 1ms !important;
   }
 }
+
+.hint.warn {
+  color: var(--refuse);
+  font-weight: 600;
+}
+
+.block {
+  display: block;
+}

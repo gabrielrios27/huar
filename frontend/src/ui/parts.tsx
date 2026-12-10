@@ -66,7 +66,9 @@ export function AdaInput({
   onChange,
   disabled,
   invalid,
+  label,
 }: {
+  label?: string
   id: string
   value: string
   onChange: (v: string) => void
@@ -82,6 +84,7 @@ export function AdaInput({
         value={value}
         disabled={disabled}
         aria-invalid={invalid || undefined}
+        aria-label={label}
         onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))}
       />
       <span className="unit">ADA</span>

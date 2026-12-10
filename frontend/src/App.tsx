@@ -14,6 +14,10 @@ import {
   findAccountUtxo,
   fmtAda,
   lovelaceOf,
+  readCapState,
+  sweepAgent,
+  topUpAgent,
+  type CapState,
   newAgentWords,
   newPayment,
   serialOf,
@@ -54,10 +58,28 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
+/** Payments left "signing" by a closed tab: settle them from the chain. */
+async function reconcile(r: AccountRecord): Promise<AccountRecord> {
+  const stale = r.payments.filter((p) => p.status === 'signing')
+  if (stale.length === 0) return r
+  const settled = await Promise.all(
+    r.payments.map(async (p) => {
+      if (p.status !== 'signing') return p
+      if (p.txHash) {
+        const outs = await provider.fetchUTxOs(p.txHash).catch(() => [])
+        if (outs.length > 0) return { ...p, status: 'paid' as const }
+      }
+      return { ...p, status: 'refused' as const, rule: 'notsent' as const, reason: 'INTERRUPTED' }
+    }),
+  )
+  return { ...r, payments: settled }
+}
+
 function friendly(e: unknown, t: T): string {
   console.error('[huar]', e)
   const msg = e instanceof Error ? e.message : typeof e === 'object' && e ? JSON.stringify(e) : String(e)
   if (msg === 'MAINNET') return t('err.mainnet')
+  if (msg === 'NOT_PREPROD') return t('err.notpreprod')
   if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
   if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
   return shortError(msg)
@@ -85,6 +107,7 @@ export default function App() {
   const [ownerLovelace, setOwnerLovelace] = useState<bigint | null>(null)
   const [agentAddress, setAgentAddress] = useState<string>('')
   const [agentKey, setAgentKey] = useState<string>('')
+  const [capState, setCapState] = useState<CapState | null>(null)
   const [supplier, setSupplier] = useState<string>('')
 
   const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
@@ -142,8 +165,11 @@ export default function App() {
       setAgentKey(agent.keyHash)
       setAgentLovelace(await balanceAt(agent.address))
       if (r.status === 'open' && r.settingsSeed && r.accountSeed) {
-        const u = await findAccountUtxo(deriveScripts(r, agent.keyHash))
+        const sc = deriveScripts(r, agent.keyHash)
+        const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
+        const st = u ? readCapState(u, sc.capHash) : null
+        if (st) setCapState(st)
       }
     } catch {
       // the next refresh tries again
@@ -162,8 +188,13 @@ export default function App() {
     setConnecting(id)
     try {
       const o = await connectWallet(id)
+      // Preview and Preprod share network id 0: make sure the wallet's funds are on Preprod.
+      const [inWallet, onPreprod] = await Promise.all([o.mesh.getUtxos(), provider.fetchAddressUTxOs(o.address)])
+      if (inWallet.length > 0 && onPreprod.length === 0) throw new Error('NOT_PREPROD')
       setOwner(o)
-      const r = loadRecord(o.keyHash)
+      let r = loadRecord(o.keyHash)
+      if (r) r = await reconcile(r)
+      if (r) saveRecord(r)
       setRecord(r)
       setSteps(stepsOf(r))
     } catch (e) {
@@ -185,12 +216,13 @@ export default function App() {
     if (!owner) return
     setIssueError(null)
     setCreating(true)
+    const resumable = !!record && record.status !== 'closed' && !!record.steps.launch
     let r: AccountRecord =
-      record && record.status !== 'closed'
+      resumable && record
         ? record
         : {
             ownerKeyHash: owner.keyHash,
-            agentWords: newAgentWords(),
+            agentWords: record && record.status !== 'closed' ? record.agentWords : newAgentWords(),
             capLovelace: cap.toString(),
             maxFeeLovelace: fee.toString(),
             depositLovelace: dep.toString(),
@@ -236,6 +268,7 @@ export default function App() {
       const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }))
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
+        setCapState({ period: out.period, accSpend: out.accSpend })
         update({ status: 'paid', txHash: out.hash })
         setFlash((f) => f + 1)
       } else {
@@ -268,7 +301,20 @@ export default function App() {
       const hash = await closeAccount(record, owner, () => undefined)
       persist({ ...record, status: 'closed', steps: { ...record.steps, close: hash } })
       setAccountLovelace(0n)
+      // The agent's key is useless now: it returns its leftover fee ADA to the owner.
+      await sweepAgent(record, owner.address).catch(() => null)
       await refresh(null, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
+  }
+
+  async function fuelAgent(amount: bigint) {
+    if (!record || !owner) return
+    setError(null)
+    try {
+      await topUpAgent(record, owner, amount, () => undefined)
+      await refresh(record, owner)
     } catch (e) {
       setError(friendly(e, t))
     }
@@ -360,11 +406,13 @@ export default function App() {
             agentLovelace={agentLovelace}
             agentAddress={agentAddress}
             agentKey={agentKey}
+            capState={capState}
             supplier={supplier}
             shudder={shudder}
             flash={flash}
             onPay={pay}
             onDeposit={addFunds}
+            onFuel={fuelAgent}
             onClose={close}
           />
         )}
@@ -605,11 +653,13 @@ function Open({
   agentLovelace,
   agentAddress,
   agentKey,
+  capState,
   supplier,
   shudder,
   flash,
   onPay,
   onDeposit,
+  onFuel,
   onClose,
 }: {
   record: AccountRecord
@@ -618,18 +668,22 @@ function Open({
   agentLovelace: bigint | null
   agentAddress: string
   agentKey: string
+  capState: CapState | null
   supplier: string
   shudder: number
   flash: number
   onPay: (payee: string, label: string, amount: bigint) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
+  onFuel: (amount: bigint) => Promise<void>
   onClose: () => Promise<void>
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
   const serial = scripts ? serialOf(scripts.accountHash) : '…'
-  const spent = capAfter(record, 0n, now).spentBefore
+  const spent = capAfter(capState ?? { period: record.period, accSpend: BigInt(record.accSpend) }, record.periodMs, 0n, now).spentBefore
+  const lowFuel = agentLovelace !== null && agentLovelace < 7n * ADA
+  const [fuelBusy, setFuelBusy] = useState(false)
   const busy = record.payments.some((p) => p.status === 'signing')
 
   const [amount, setAmount] = useState('5')
@@ -699,7 +753,8 @@ function Open({
               <div>
                 <dt>{t('rule.op')}</dt>
                 <dd>
-                  {t('rule.op.d', { key: short(agentKey, 6, 4) })} <span className="muted">{t('rule.op.held')}</span>
+                  {t('rule.op.d', { key: short(agentKey, 6, 4) })}
+                  <span className="muted block">{t('rule.op.held')}</span>
                 </dd>
               </div>
               <div className="unset">
@@ -717,7 +772,7 @@ function Open({
             </dl>
             <div className="note-actions">
               <div className="inline-dep">
-                <AdaInput id="dep-more" value={depAmt} onChange={setDepAmt} disabled={depBusy} />
+                <AdaInput id="dep-more" label={t('open.deposit.label')} value={depAmt} onChange={setDepAmt} disabled={depBusy} />
                 <button
                   type="button"
                   className="btn ghost"
@@ -838,16 +893,30 @@ function Open({
             <button
               type="button"
               className={`btn ${over ? 'danger' : ''}`}
-              disabled={busy || !amountL || !payeeOk}
+              disabled={busy || !amountL || !payeeOk || (agentLovelace !== null && agentLovelace < 6n * ADA)}
               onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? t('console.supplier') : t('console.custom'), amountL)}
             >
               {busy ? t('console.sending') : t('console.send')}
               {!busy && <IconArrow />}
             </button>
-            <span className="hint">
+            <span className={`hint ${lowFuel ? 'warn' : ''}`}>
               {t('console.fuel', { x: agentLovelace === null ? '…' : fmtAda(agentLovelace) })}
               {agentAddress && <Copy text={agentAddress} label={t('console.copy')} />}
             </span>
+            {lowFuel && (
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={fuelBusy}
+                onClick={async () => {
+                  setFuelBusy(true)
+                  await onFuel(10n * ADA)
+                  setFuelBusy(false)
+                }}
+              >
+                {fuelBusy ? t('console.fueling') : t('console.fuelUp')}
+              </button>
+            )}
           </div>
         </div>
       </section>

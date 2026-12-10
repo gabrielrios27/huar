@@ -19,6 +19,7 @@ import {
 import {
   type Asset,
   deserializeAddress,
+  deserializeDatum,
   MeshWallet,
   output,
   type PartEntry,
@@ -272,6 +273,23 @@ export async function createAccount(
   return r
 }
 
+export type CapState = { period: number; accSpend: bigint }
+
+/** The weekly-cap state as the account's datum on chain records it. */
+export function readCapState(u: UTxO, capHash: string): CapState | null {
+  try {
+    if (!u.output.plutusData) return null
+    type D = { constructor?: bigint; fields?: D[]; map?: { k: D; v: D }[]; bytes?: string; int?: bigint }
+    const d = deserializeDatum<D>(u.output.plutusData)
+    const entry = d.fields?.[0]?.map?.find((e) => e.k.bytes === capHash)
+    const f = entry?.v.fields
+    if (!f || f.length < 2) return null
+    return { period: Number(f[0].int), accSpend: BigInt(f[1].int ?? 0) }
+  } catch {
+    return null
+  }
+}
+
 export async function findAccountUtxo(s: AccountScripts): Promise<UTxO | undefined> {
   const unit = s.accountHash + ACCOUNT_TOKEN_NAME
   const utxos = await provider.fetchAddressUTxOs(s.accountAddress)
@@ -285,7 +303,8 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('The account was not found on chain.')
-  const datum = s.datumWith(r.period, Number(r.accSpend))
+  const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
+  const datum = s.datumWith(st.period, Number(st.accSpend))
   const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
   return (await run(parts, owner.api, onSigned)).hash
 }
@@ -296,11 +315,11 @@ export type PayOutcome =
   | { ok: true; hash: string; period: number; accSpend: bigint }
   | { ok: false; rule: RefusalRule; reason?: string; after?: bigint }
 
-/** What the cap rule will hold after paying `lovelace` now. */
-export function capAfter(r: AccountRecord, lovelace: bigint, now = Date.now()) {
+/** What the cap rule will hold after paying `lovelace` now, from a cap state. */
+export function capAfter(state: { period: number; accSpend: bigint }, periodMs: number, lovelace: bigint, now = Date.now()) {
   const from = now - 60_000
-  const period = (Math.floor(from / r.periodMs) + 1) * r.periodMs
-  const spentBefore = r.period === period ? BigInt(r.accSpend) : 0n
+  const period = (Math.floor(from / periodMs) + 1) * periodMs
+  const spentBefore = state.period === period ? state.accSpend : 0n
   return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
 }
 
@@ -317,7 +336,9 @@ export async function agentPay(
     provider.fetchUTxOs(r.settingsRef!.txHash).then((us) => us.find((u) => u.input.outputIndex === r.settingsRef!.outputIndex)),
   ])
   if (!accountUtxo || !settingsUtxo) throw new Error('The account or its rulebook was not found on chain.')
-  const w = capAfter(r, lovelace)
+  // The chain is the source of truth for what was spent this week.
+  const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
+  const w = capAfter(state, r.periodMs, lovelace)
   if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
     return { ok: false, rule: 'balance' }
   }
@@ -347,6 +368,23 @@ export async function agentPay(
     if (overCap && /script evaluation failed/i.test(msg)) return { ok: false, rule: 'cap', after: w.accSpend }
     return { ok: false, rule: 'ledger', reason: shortError(msg) }
   }
+}
+
+// ---------- the agent's own ADA (fees and collateral) ----------
+
+/** The owner sends the agent ADA for its fees. */
+export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+  const agent = await agentOf(r.agentWords)
+  return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
+}
+
+/** The agent returns what it has left to `to` (after the account is closed). */
+export async function sweepAgent(r: AccountRecord, to: string): Promise<string | null> {
+  const agent = await agentOf(r.agentWords)
+  const have = await balanceAt(agent.address)
+  if (have < 2n * ADA) return null
+  const parts = [output({ address: to, value: { lovelace: have - 1_500_000n } })]
+  return (await run(parts, agent.wallet)).hash
 }
 
 // ---------- emergency close ----------

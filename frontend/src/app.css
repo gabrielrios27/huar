@@ -98,15 +98,27 @@
 /* ---------- alert ---------- */
 
 .alert {
-  position: relative;
-  margin-top: 1rem;
+  position: fixed;
+  z-index: 20;
+  left: 50%;
+  bottom: 1.25rem;
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 2rem));
+  box-shadow: 0 18px 40px -18px oklch(30% 0.08 22 / 0.45);
+  background: oklch(97% 0.015 22);
   padding: 0.75rem 2.5rem 0.75rem 1rem;
   border: 1px solid oklch(43% 0.135 22 / 0.35);
   border-radius: var(--r);
-  background: var(--refuse-tint);
   color: var(--refuse);
   font-size: 0.9375rem;
-  animation: print-in 380ms var(--ease);
+  animation: toast-in 420ms var(--ease) backwards;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
 }
 
 .alert-x {
@@ -579,9 +591,23 @@
 
 .console {
   grid-area: console;
-  padding: clamp(1.2rem, 2vw, 1.75rem) 0 0;
-  border-top: 1px solid var(--hair-2);
+  position: relative;
+  padding: clamp(1.3rem, 2.2vw, 1.9rem) clamp(1.1rem, 2.2vw, 1.9rem) clamp(1.2rem, 2vw, 1.6rem);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: oklch(97.4% 0.009 165);
+  box-shadow: 0 16px 34px -26px oklch(30% 0.06 176 / 0.45);
   animation: print-in 700ms 120ms var(--ease) backwards;
+}
+
+.console::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: -1px;
+  height: 3px;
+  background: radial-gradient(circle, var(--paper) 1.4px, transparent 1.7px) 0 0 / 9px 3px repeat-x;
 }
 
 .console-head {
@@ -761,7 +787,14 @@
   white-space: nowrap;
 }
 
+.ledger,
+.stubs,
+.stub {
+  min-width: 0;
+}
+
 .stub-foot > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -921,6 +954,10 @@
 
   .note-rosette .rosette {
     max-width: 280px;
+  }
+
+  .rosette-center .of {
+    max-width: 9rem;
   }
 
   .fields,
