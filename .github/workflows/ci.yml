@@ -1,0 +1,58 @@
+name: CI
+
+# Builds the project and runs every test suite, including the end-to-end
+# tests against a real local Yaci DevKit devnet. Yaci DevKit only runs on
+# Linux x64 and macOS arm64, so this is where the devnet tests run for the team.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: off-chain/package.json
+
+      - uses: extractions/setup-just@v2
+
+      - name: Install Aiken (version pinned in on-chain/aiken.toml)
+        run: |
+          npm install -g @aiken-lang/aikup
+          aikup install v1.1.24
+          echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
+
+      - name: Install Yaci DevKit
+        run: npm install -g @bloxbean/yaci-devkit@0.12
+
+      - name: Build
+        run: just build
+
+      # CARDANO_INIT_REQUIRE_DEVNET turns every "no devnet, skipping" path in
+      # the test scripts into a failure, so a green run means the devnet
+      # tests actually ran.
+      - name: Test (unit, on-chain and devnet end-to-end)
+        env:
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
+        run: just test
+
+      - name: Upload devnet log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaci-devnet-log
+          path: devnet/.yaci-devnet.log
+          if-no-files-found: ignore
