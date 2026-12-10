@@ -1,6 +1,6 @@
 export type Ref = { txHash: string; outputIndex: number }
 
-export type RefusalRule = 'cap' | 'fee' | 'balance' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'ledger' | 'notsent'
 
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
@@ -19,6 +19,8 @@ export type Payment = {
   /** For a cap refusal: what the week would have reached. */
   after?: string
   txHash?: string
+  /** The owner co-signed it. */
+  cosigned?: boolean
 }
 
 export type AccountRecord = {
@@ -28,6 +30,10 @@ export type AccountRecord = {
   maxFeeLovelace: string
   depositLovelace: string
   periodMs: number
+  /** Approved payees (bech32). Absent on accounts issued without payee_allow_list. */
+  approved?: { address: string; label: string }[]
+  /** Above this many lovelace the owner co-signs. Absent without cosign_above. */
+  cosignLovelace?: string
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref

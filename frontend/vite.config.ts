@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
@@ -8,8 +11,14 @@ const koios = {
   rewrite: (p: string) => p.replace(/^\/koios/, ''),
 }
 
+// Our Huar validators come from the project's CIP-57 blueprint, written by the
+// on-chain build. When it is missing the app still runs, without those rules.
+const blueprintPath = fileURLToPath(new URL('../blueprint/plutus.json', import.meta.url))
+const blueprint = existsSync(blueprintPath) ? JSON.parse(readFileSync(blueprintPath, 'utf8')) : null
+
 export default defineConfig({
-  plugins: [react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'process'], globals: { Buffer: true, process: true } })],
+  define: { __HUAR_BLUEPRINT__: JSON.stringify(blueprint) },
+  plugins: [react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'process'], globals: { Buffer: true, global: true, process: true } })],
   build: { target: 'es2022', chunkSizeWarningLimit: 8000 },
   // Koios' public API answers browsers without CORS headers, so the app reaches
   // it through this same-origin proxy (dev server and `vite preview`).

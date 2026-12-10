@@ -189,12 +189,12 @@
   position: absolute;
   z-index: 0;
   pointer-events: none;
-  width: 28px;
-  height: 28px;
+  width: 18px;
+  height: 18px;
   fill: none;
-  stroke: var(--ink);
-  stroke-width: 0.45;
-  opacity: 0.8;
+  stroke: var(--ink-3);
+  stroke-width: 0.5;
+  opacity: 0.55;
 }
 
 .corner-disc {
@@ -1066,5 +1066,140 @@
   .note-head {
     flex-direction: column;
     gap: 0.2rem;
+  }
+}
+
+
+/* ---------- who acts here ---------- */
+
+.role-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: fit-content;
+  margin: 0.9rem 0 0.15rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.role-tag .icon {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.role-tag.is-owner {
+  background: oklch(31% 0.058 176 / 0.08);
+  color: var(--ink);
+}
+
+.role-tag.is-agent {
+  margin: 0.35rem 0 0.4rem;
+  background: var(--act-tint);
+  color: var(--act-hi);
+}
+
+.left-week {
+  margin: 0.55rem 0 0.7rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.left-week .muted {
+  font-weight: 400;
+  font-size: 0.8125rem;
+}
+
+/* ---------- issue: payees and co-sign ---------- */
+
+.fields-2 {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  margin-top: 0.2rem;
+}
+
+.field .label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.payees {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.payees li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font-size: 0.875rem;
+}
+
+.payees li .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-x {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.add-payee {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.add-payee input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font-size: 0.875rem;
+}
+
+.add-payee input:focus {
+  outline: none;
+  border-color: var(--act);
+  box-shadow: 0 0 0 3px var(--act-tint);
+}
+
+/* ---------- console: a payment that waits for the owner ---------- */
+
+.verdict[data-owner] {
+  background: oklch(31% 0.058 176 / 0.08);
+  color: var(--ink);
+}
+
+.cosigned {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+@media (max-width: 720px) {
+  .fields-2 {
+    grid-template-columns: 1fr;
   }
 }
