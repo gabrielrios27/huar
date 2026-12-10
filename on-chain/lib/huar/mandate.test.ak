@@ -1,0 +1,287 @@
+use aiken/fuzz
+use cardano/address.{Address, Inline, Script, VerificationKey, from_script}
+use cardano/assets
+use cardano/transaction.{
+  Input, NoDatum, Output, OutputReference, Transaction, placeholder,
+}
+use huar/mandate.{
+  cosign_params_valid, cosigned_when_above, outflow_reaches_approved,
+  payee_params_valid, wallet_outflow,
+}
+
+const wallet_hash = #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+const token = "HUARACCT"
+
+const supplier = #"55555555555555555555555555555555555555555555555555555555"
+
+const thief = #"77777777777777777777777777777777777777777777777777777777"
+
+const operator = #"00000000000000000000000000000000000000000000000000000001"
+
+const owner = #"00000000000000000000000000000000000000000000000000000002"
+
+const ada = 1_000_000
+
+fn wallet() {
+  Script(wallet_hash)
+}
+
+fn approved() {
+  [VerificationKey(supplier)]
+}
+
+fn to_key(key: ByteArray, lovelace: Int) -> Output {
+  Output {
+    address: Address {
+      payment_credential: VerificationKey(key),
+      stake_credential: None,
+    },
+    value: assets.from_lovelace(lovelace),
+    datum: NoDatum,
+    reference_script: None,
+  }
+}
+
+fn account(lovelace: Int) -> Output {
+  Output {
+    address: from_script(wallet_hash),
+    value: assets.merge(
+      assets.from_lovelace(lovelace),
+      assets.from_asset(wallet_hash, token, 1),
+    ),
+    datum: NoDatum,
+    reference_script: None,
+  }
+}
+
+fn spent(output: Output, index: Int) -> Input {
+  Input {
+    output_reference: OutputReference {
+      transaction_id: #"0000000000000000000000000000000000000000000000000000000000000000",
+      output_index: index,
+    },
+    output,
+  }
+}
+
+/// A payment: the account goes from `before` to `after`, the operator adds
+/// `own` of its own lovelace, and `outputs` are the other outputs.
+fn payment(before: Int, after: Int, own: Int, outputs: List<Output>) {
+  Transaction {
+    ..placeholder,
+    inputs: [spent(account(before), 0), spent(to_key(operator, own), 1)],
+    outputs: [account(after), ..outputs],
+  }
+}
+
+fn payee_ok(tx: Transaction) -> Bool {
+  outflow_reaches_approved(tx, wallet(), token, approved())
+}
+
+// ------------------------------------------------------------ wallet_outflow
+
+test outflow_is_input_minus_continuation() {
+  wallet_outflow(payment(60 * ada, 55 * ada, 10 * ada, []), wallet(), token) == 5 * ada
+}
+
+test outflow_ignores_stray_outputs_without_the_account_token() {
+  // An NFT-less output at the account address is not the account: the money on
+  // it has left the account.
+  let stray = Output {
+    address: from_script(wallet_hash),
+    value: assets.from_lovelace(5 * ada),
+    datum: NoDatum,
+    reference_script: None,
+  }
+  wallet_outflow(payment(60 * ada, 55 * ada, 0, [stray]), wallet(), token) == 5 * ada
+}
+
+// ---------------------------------------------------------- payee_allow_list
+
+test pays_an_approved_payee() {
+  payee_ok(
+    payment(
+      60 * ada,
+      55 * ada,
+      10 * ada,
+      [to_key(supplier, 5 * ada), to_key(operator, 9_800_000)],
+    ),
+  )
+}
+
+test stolen_operator_key_cannot_pay_itself() fail {
+  // The attacker takes 5 ADA from the account to its own key.
+  payee_ok(
+    payment(60 * ada, 55 * ada, 10 * ada, [to_key(operator, 14_800_000)]),
+  )
+}
+
+test cannot_pay_an_unknown_address() fail {
+  payee_ok(payment(60 * ada, 55 * ada, 10 * ada, [to_key(thief, 5 * ada)]))
+}
+
+test cannot_split_between_payee_and_thief() fail {
+  // 5 leave the account: 2 to the supplier, 3 to the thief.
+  payee_ok(
+    payment(
+      60 * ada,
+      55 * ada,
+      0,
+      [to_key(supplier, 2 * ada), to_key(thief, 3 * ada)],
+    ),
+  )
+}
+
+test cannot_hide_the_outflow_in_a_stray_account_output() fail {
+  let stray = Output {
+    address: from_script(wallet_hash),
+    value: assets.from_lovelace(5 * ada),
+    datum: NoDatum,
+    reference_script: None,
+  }
+  payee_ok(payment(60 * ada, 55 * ada, 0, [stray]))
+}
+
+test a_deposit_needs_no_payee() {
+  payee_ok(payment(60 * ada, 70 * ada, 12 * ada, [to_key(operator, 1_800_000)]))
+}
+
+test operator_change_is_free_when_the_payee_is_paid_in_full() {
+  // The operator funds part of the payment itself; its change goes back to it.
+  payee_ok(
+    payment(
+      60 * ada,
+      57 * ada,
+      10 * ada,
+      [to_key(supplier, 5 * ada), to_key(operator, 7_800_000)],
+    ),
+  )
+}
+
+test the_payee_is_matched_by_payment_credential_only() {
+  // Same payment key with any stake key is still the approved payee.
+  let with_stake = Output {
+    ..to_key(supplier, 5 * ada),
+    address: Address {
+      payment_credential: VerificationKey(supplier),
+      stake_credential: Some(Inline(VerificationKey(thief))),
+    },
+  }
+  payee_ok(payment(60 * ada, 55 * ada, 0, [with_stake]))
+}
+
+test one_payee_output_cannot_cover_two_accounts() fail {
+  // Two accounts approve the same supplier; each loses 5 ADA, the supplier
+  // gets 5 and the thief the other 5.
+  let other_hash = #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  let other = Output {
+    address: from_script(other_hash),
+    value: assets.merge(
+      assets.from_lovelace(60 * ada),
+      assets.from_asset(other_hash, token, 1),
+    ),
+    datum: NoDatum,
+    reference_script: None,
+  }
+  let tx = payment(60 * ada, 55 * ada, 0, [to_key(supplier, 5 * ada)])
+  payee_ok(
+    Transaction {
+      ..tx,
+      inputs: [spent(other, 2), ..tx.inputs],
+      outputs: [
+        Output {
+          ..other,
+          value: assets.merge(
+            assets.from_lovelace(55 * ada),
+            assets.from_asset(other_hash, token, 1),
+          ),
+        },
+        to_key(thief, 5 * ada),
+        ..tx.outputs
+      ],
+    },
+  )
+}
+
+test allow_list_must_not_be_empty() {
+  !payee_params_valid(wallet(), [])
+}
+
+test allow_list_must_not_approve_the_account_itself() {
+  !payee_params_valid(wallet(), [VerificationKey(supplier), wallet()])
+}
+
+test any_outflow_paid_in_full_to_the_payee_passes(
+  amounts via fuzz.both(
+    fuzz.int_between(1, 50_000_000),
+    fuzz.int_between(0, 20_000_000),
+  ),
+) {
+  let (paid, own) = amounts
+  payee_ok(
+    payment(
+      60 * ada,
+      60 * ada - paid,
+      own,
+      [to_key(supplier, paid), to_key(operator, own)],
+    ),
+  )
+}
+
+test any_outflow_that_reaches_the_thief_fails(
+  amounts via fuzz.both(
+    fuzz.int_between(0, 20_000_000),
+    fuzz.int_between(1, 20_000_000),
+  ),
+) fail {
+  let (paid, stolen) = amounts
+  payee_ok(
+    payment(
+      60 * ada,
+      60 * ada - paid - stolen,
+      0,
+      [to_key(supplier, paid), to_key(thief, stolen)],
+    ),
+  )
+}
+
+// --------------------------------------------------------------- cosign_above
+
+fn cosign_ok(tx: Transaction) -> Bool {
+  cosigned_when_above(tx, wallet(), token, 10 * ada, owner)
+}
+
+test below_the_threshold_the_operator_alone_is_enough() {
+  cosign_ok(payment(60 * ada, 55 * ada, 0, [to_key(supplier, 5 * ada)]))
+}
+
+test at_the_threshold_the_operator_alone_is_enough() {
+  cosign_ok(payment(60 * ada, 50 * ada, 0, [to_key(supplier, 10 * ada)]))
+}
+
+test above_the_threshold_without_the_owner_fails() fail {
+  cosign_ok(payment(60 * ada, 45 * ada, 0, [to_key(supplier, 15 * ada)]))
+}
+
+test above_the_threshold_with_the_owner_passes() {
+  cosign_ok(
+    Transaction {
+      ..payment(60 * ada, 45 * ada, 0, [to_key(supplier, 15 * ada)]),
+      extra_signatories: [operator, owner],
+    },
+  )
+}
+
+test another_signer_is_not_the_owner() fail {
+  cosign_ok(
+    Transaction {
+      ..payment(60 * ada, 45 * ada, 0, [to_key(supplier, 15 * ada)]),
+      extra_signatories: [operator, thief],
+    },
+  )
+}
+
+test threshold_cannot_be_negative() {
+  !cosign_params_valid(-1)
+}
