@@ -1,0 +1,110 @@
+//// Huar mandate rules: the logic of our two spender scripts, kept apart from
+//// the validators so it can be tested on plain transactions.
+////
+//// Both rules look at the wallet's net lovelace outflow `D`: the lovelace on
+//// the NFT-bearing wallet inputs minus the lovelace on the NFT-bearing wallet
+//// outputs. It is the same quantity the library's spending limits bound.
+//// See spec/huar.md §5.
+
+use aiken/collection/list
+use aiken/crypto.{VerificationKeyHash}
+use cardano/address.{Credential, Script}
+use cardano/assets.{AssetName, Lovelace}
+use cardano/transaction.{Output, Transaction}
+use contracts_library/smart_wallet/checks.{sum_at_credential}
+
+/// The lovelace the wallet loses in `self` (negative on a net deposit).
+pub fn wallet_outflow(
+  self: Transaction,
+  wallet: Credential,
+  wallet_token_name: AssetName,
+) -> Int {
+  let input = sum_at_credential(
+    list.map(self.inputs, fn(i) { i.output }),
+    wallet,
+    wallet_token_name,
+  )
+  let output = sum_at_credential(self.outputs, wallet, wallet_token_name)
+  assets.lovelace_of(input) - assets.lovelace_of(output)
+}
+
+/// The lovelace `self` pays to outputs whose payment credential is approved.
+pub fn paid_to_approved(
+  outputs: List<Output>,
+  approved: List<Credential>,
+) -> Lovelace {
+  list.foldl(
+    outputs,
+    0,
+    fn(output, acc) {
+      if list.has(approved, output.address.payment_credential) {
+        acc + assets.lovelace_of(output.value)
+      } else {
+        acc
+      }
+    },
+  )
+}
+
+/// A usable allow-list: not empty, and it must not approve the wallet itself
+/// (that would let an outflow be "paid" back to the wallet's own address).
+pub fn payee_params_valid(
+  wallet: Credential,
+  approved: List<Credential>,
+) -> Bool {
+  !list.is_empty(approved) && !list.has(approved, wallet)
+}
+
+/// The only script-locked inputs come from this wallet's address. Without it,
+/// one transaction could spend two accounts that approve the same payee and
+/// count a single payee output twice (once per account), sending the other
+/// outflow anywhere.
+pub fn no_other_script_inputs(self: Transaction, wallet: Credential) -> Bool {
+  list.all(
+    self.inputs,
+    fn(i) {
+      when i.output.address.payment_credential is {
+        Script(_) -> i.output.address.payment_credential == wallet
+        _ -> True
+      }
+    },
+  )
+}
+
+/// `payee_allow_list`: whatever the wallet loses reaches approved payees, and
+/// no other script's funds share the transaction.
+///
+/// Outputs to other addresses (the operator's change) can only be funded by
+/// the operator's own inputs, so they never carry the wallet's money away:
+/// if they did, `paid_to_approved` would fall short of the outflow.
+pub fn outflow_reaches_approved(
+  self: Transaction,
+  wallet: Credential,
+  wallet_token_name: AssetName,
+  approved: List<Credential>,
+) -> Bool {
+  let outflow = wallet_outflow(self, wallet, wallet_token_name)
+  no_other_script_inputs(self, wallet) && (
+    outflow <= 0 || paid_to_approved(self.outputs, approved) >= outflow
+  )
+}
+
+/// A usable co-sign threshold: zero or more lovelace.
+pub fn cosign_params_valid(threshold: Lovelace) -> Bool {
+  threshold >= 0
+}
+
+/// `cosign_above`: a payment above `threshold` also carries the owner's
+/// signature.
+pub fn cosigned_when_above(
+  self: Transaction,
+  wallet: Credential,
+  wallet_token_name: AssetName,
+  threshold: Lovelace,
+  owner: VerificationKeyHash,
+) -> Bool {
+  wallet_outflow(self, wallet, wallet_token_name) <= threshold || list.has(
+    self.extra_signatories,
+    owner,
+  )
+}

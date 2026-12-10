@@ -81,6 +81,13 @@ When a component provisions a local devnet, its `dev` writes the connection deta
 
 The `on-chain/` directory contains the smart contract logic written in Aiken.
 
+Besides the generated gift card example, it holds Huar's two spender scripts, written by us and specified in [`spec/huar.md`](spec/huar.md) §5:
+
+- `validators/payee_allow_list.ak`: whatever the account pays out must reach approved payees. A stolen operator key cannot pay itself.
+- `validators/cosign_above.ak`: a payment above a threshold also needs the owner's signature.
+
+Their logic lives in `lib/huar/mandate.ak`, and `lib/huar/mandate.test.ak` holds the unit and property-based tests: the stolen-key, split-payment and two-account double-satisfaction attacks all fail. The off-chain side applies their parameters in `off-chain/src/mandate.ts`.
+
 ```bash
 just build-on-chain
 just test-on-chain
