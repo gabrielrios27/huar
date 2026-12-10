@@ -52,6 +52,30 @@
   animation: pulse 2.6s var(--ease) infinite;
 }
 
+.lang {
+  display: inline-flex;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.lang button {
+  border: 0;
+  background: none;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.lang button[aria-checked='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
 .who {
   display: flex;
   align-items: center;
@@ -405,10 +429,64 @@
 
 /* issue form */
 
+.roles {
+  display: grid;
+  margin: 0;
+  border-top: 1px solid var(--hair);
+}
+
+.roles > div {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.9375rem;
+}
+
+.roles dt {
+  font-weight: 650;
+  font-variation-settings: 'wdth' 112;
+}
+
+.roles dd {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.field > * {
+  min-width: 0;
+}
+
+.input input {
+  width: 100%;
+}
+
+.paused {
+  padding: 0.85rem 1rem;
+  border-radius: var(--r);
+  border: 1px dashed oklch(41% 0.14 262 / 0.45);
+  background: var(--act-tint);
+  color: var(--act-hi);
+  font-size: 0.9375rem;
+  display: grid;
+  gap: 0.3rem;
+  animation: print-in 380ms var(--ease);
+}
+
+.paused p {
+  color: var(--ink-2);
+}
+
+.paused-why {
+  color: var(--refuse);
+}
+
 .fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.9rem;
+  align-items: end;
 }
 
 .actions {
@@ -480,6 +558,15 @@
 .ticket.is-confirm .ticket-state {
   color: var(--act);
   font-weight: 600;
+}
+
+.ticket.is-stalled .ticket-n {
+  border: 1.5px dashed var(--act);
+  color: var(--act);
+}
+
+.ticket.is-stalled b {
+  color: var(--act);
 }
 
 .ticket.is-done .ticket-n {
@@ -839,7 +926,8 @@
     padding-top: 0.6rem;
   }
 
-  .mandate > div {
+  .mandate > div,
+  .roles > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.1rem;
   }

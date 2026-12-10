@@ -1,26 +1,29 @@
 import { useState, type ReactNode } from 'react'
 
 import { addressUrl, txUrl } from '../chain/provider'
+import { useI18n } from '../i18n'
 import { IconCheck, IconCopy, IconExternal } from './icons'
 
 export const short = (s: string, a = 10, b = 6) => (s.length > a + b + 1 ? `${s.slice(0, a)}…${s.slice(-b)}` : s)
 
 export function TxLink({ hash, children }: { hash: string; children?: ReactNode }) {
+  const { t } = useI18n()
   return (
     <a className="txlink" href={txUrl(hash)} target="_blank" rel="noreferrer">
       {children ?? short(hash, 8, 6)}
       <IconExternal />
-      <span className="sr-only">(opens the explorer)</span>
+      <span className="sr-only">{t('link.opens')}</span>
     </a>
   )
 }
 
 export function AddrLink({ address, label }: { address: string; label?: string }) {
+  const { t } = useI18n()
   return (
     <a className="txlink" href={addressUrl(address)} target="_blank" rel="noreferrer">
       {label ?? short(address, 12, 6)}
       <IconExternal />
-      <span className="sr-only">(opens the explorer)</span>
+      <span className="sr-only">{t('link.opens')}</span>
     </a>
   )
 }

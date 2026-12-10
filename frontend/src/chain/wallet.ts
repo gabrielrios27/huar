@@ -15,7 +15,7 @@ export function installedWallets(): InstalledWallet[] {
   return Object.entries(injected())
     .filter(([, w]) => w && typeof w.enable === 'function' && typeof w.name === 'string')
     .filter(([, w]) => (seen.has(w.name) ? false : (seen.add(w.name), true)))
-    .map(([id, w]) => ({ id, name: w.name, icon: w.icon }))
+    .map(([id, w]) => ({ id, name: w.name.charAt(0).toUpperCase() + w.name.slice(1), icon: w.icon }))
 }
 
 export type OwnerWallet = {
@@ -34,8 +34,8 @@ export async function connectWallet(id: string): Promise<OwnerWallet> {
   const api = await w.enable()
   const mesh = await BrowserWallet.enable(id)
   const networkId = await mesh.getNetworkId()
-  if (networkId !== 0) throw new Error('Your wallet is on mainnet. Switch it to the Preprod test network and connect again.')
+  if (networkId !== 0) throw new Error('MAINNET')
   const address = await mesh.getChangeAddress()
   const keyHash = deserializeAddress(address).pubKeyHash
-  return { id, name: w.name, icon: w.icon, api, mesh, address, keyHash }
+  return { id, name: w.name.charAt(0).toUpperCase() + w.name.slice(1), icon: w.icon, api, mesh, address, keyHash }
 }

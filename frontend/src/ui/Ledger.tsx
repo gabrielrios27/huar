@@ -1,40 +1,44 @@
 import { fmtAda } from '../chain/huar'
 import type { Payment } from '../chain/store'
+import { useI18n, type Key } from '../i18n'
 import { short, TxLink } from './parts'
 
-const time = (ms: number) =>
-  new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ms)
+const RULE: Record<string, Key> = {
+  cap: 'why.cap',
+  fee: 'why.fee',
+  balance: 'why.balance',
+  ledger: 'why.ledger',
+  notsent: 'why.notsent',
+}
 
-export function Ledger({
-  payments,
-  cap,
-  specimen,
-}: {
-  payments: Payment[]
-  cap: bigint
-  specimen?: boolean
-}) {
+export function Ledger({ payments, cap, specimen }: { payments: Payment[]; cap: bigint; specimen?: boolean }) {
+  const { t, lang } = useI18n()
+  const time = (ms: number) =>
+    new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(ms)
   const list = [...payments].reverse()
   return (
     <aside className="ledger" aria-labelledby="ledger-title">
       <header className="ledger-head">
         <h2 id="ledger-title" className="wide">
-          Ledger
+          {t('ledger.title')}
         </h2>
         <span className="muted count">
-          {specimen ? 'Specimen' : `${payments.length} ${payments.length === 1 ? 'entry' : 'entries'}`}
+          {specimen ? t('specimen') : payments.length === 1 ? t('ledger.entry') : t('ledger.entries', { n: payments.length })}
         </span>
       </header>
       {list.length === 0 ? (
-        <p className="ledger-empty">
-          No payments yet. Use the agent console to make the first one: every attempt lands here, paid or refused, with the
-          rule that decided it.
-        </p>
+        <p className="ledger-empty">{t('ledger.empty')}</p>
       ) : (
         <ol className="stubs">
           {list.map((p) => {
             const amount = BigInt(p.lovelace)
             const share = cap > 0n ? Math.min(1, Number((amount * 10000n) / cap) / 10000) : 0
+            const why =
+              p.rule === 'cap' && p.after
+                ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
+                : p.rule === 'balance'
+                  ? t('why.balance.d')
+                  : (p.reason ?? '')
             return (
               <li key={p.id} className={`stub is-${p.status}`}>
                 <div className="stub-top">
@@ -47,7 +51,7 @@ export function Ledger({
                     <small> ADA</small>
                   </span>
                   <span className={`stamp stamp-${p.status}`}>
-                    {p.status === 'paid' ? 'Paid' : p.status === 'refused' ? 'Refused' : 'Signing'}
+                    {p.status === 'paid' ? t('stamp.paid') : p.status === 'refused' ? t('stamp.refused') : t('stamp.signing')}
                   </span>
                 </div>
                 <div className="bar" aria-hidden="true">
@@ -55,13 +59,13 @@ export function Ledger({
                 </div>
                 <div className="stub-foot">
                   <span>
-                    to {p.payeeLabel} <span className="muted">{short(p.payee, 9, 4)}</span>
+                    {t('ledger.to')} {p.payeeLabel} <span className="muted">{short(p.payee, 9, 4)}</span>
                   </span>
                   {p.txHash && <TxLink hash={p.txHash} />}
                 </div>
                 {p.status === 'refused' && (
                   <p className="why">
-                    <b>{p.rule}.</b> {p.reason}
+                    <b>{p.rule ? t(RULE[p.rule] ?? 'why.ledger') : t('why.ledger')}.</b> {why}
                   </p>
                 )}
               </li>

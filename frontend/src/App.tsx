@@ -23,6 +23,7 @@ import {
 import { provider, providerName } from './chain/provider'
 import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
+import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger } from './ui/Ledger'
 import { Mark } from './ui/Mark'
@@ -33,11 +34,7 @@ import './app.css'
 type Step = 'launch' | 'mint' | 'deposit'
 type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
 
-const STEPS: { id: Step; title: string; text: string }[] = [
-  { id: 'launch', title: 'Rulebook', text: 'Names your agent as the only operator and gives it ADA for its own fees.' },
-  { id: 'mint', title: 'Account', text: 'Creates the account and registers its weekly cap and fee cap.' },
-  { id: 'deposit', title: 'Deposit', text: 'Moves your first deposit into the account.' },
-]
+const STEPS: Step[] = ['launch', 'mint', 'deposit']
 
 const SUPPLIER_KEY = 'huar:v1:supplier'
 
@@ -57,12 +54,28 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
+function friendly(e: unknown, t: T): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (msg === 'MAINNET') return t('err.mainnet')
+  if (/declin|refus|reject|cancel|denied/i.test(msg)) return t('err.declined')
+  if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
+  return shortError(msg)
+}
+
+const stepsOf = (r: AccountRecord | null): Record<Step, StepState> => ({
+  launch: { phase: r?.steps.launch ? 'done' : 'idle', hash: r?.steps.launch },
+  mint: { phase: r?.steps.mint ? 'done' : 'idle', hash: r?.steps.mint },
+  deposit: { phase: r?.steps.deposit ? 'done' : 'idle', hash: r?.steps.deposit },
+})
+
 export default function App() {
+  const { t, lang, setLang } = useI18n()
   const [wallets, setWallets] = useState<InstalledWallet[]>([])
   const [owner, setOwner] = useState<OwnerWallet | null>(null)
   const [connecting, setConnecting] = useState<string | null>(null)
   const [record, setRecord] = useState<AccountRecord | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [issueError, setIssueError] = useState<string | null>(null)
   const [tip, setTip] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
@@ -73,11 +86,7 @@ export default function App() {
   const [agentKey, setAgentKey] = useState<string>('')
   const [supplier, setSupplier] = useState<string>('')
 
-  const [steps, setSteps] = useState<Record<Step, StepState>>({
-    launch: { phase: 'idle' },
-    mint: { phase: 'idle' },
-    deposit: { phase: 'idle' },
-  })
+  const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
   const [creating, setCreating] = useState(false)
   const [shudder, setShudder] = useState(0)
   const [flash, setFlash] = useState(0)
@@ -103,16 +112,15 @@ export default function App() {
         .then((b) => live && setTip(Number((b as { height?: number }).height ?? 0) || null))
         .catch(() => undefined)
     read()
-    const t = setInterval(read, 20_000)
+    const tm = setInterval(read, 20_000)
     const c = setInterval(() => setNow(Date.now()), 15_000)
     return () => {
       live = false
-      clearInterval(t)
+      clearInterval(tm)
       clearInterval(c)
     }
   }, [])
 
-  // ---- demo supplier address ----
   useEffect(() => {
     agentOf(supplierWords())
       .then((a) => setSupplier(a.address))
@@ -126,10 +134,7 @@ export default function App() {
 
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
-      if (o) {
-        const bal = await o.mesh.getBalance()
-        setOwnerLovelace(lovelaceOf(bal))
-      }
+      if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
       if (!r) return
       const agent = await agentOf(r.agentWords)
       setAgentAddress(agent.address)
@@ -140,15 +145,15 @@ export default function App() {
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
       }
     } catch {
-      // the next refresh will try again
+      // the next refresh tries again
     }
   }, [])
 
   useEffect(() => {
     if (!owner) return
     refresh(record, owner)
-    const t = setInterval(() => refresh(record, owner), 25_000)
-    return () => clearInterval(t)
+    const tm = setInterval(() => refresh(record, owner), 25_000)
+    return () => clearInterval(tm)
   }, [owner, record, refresh])
 
   async function connect(id: string) {
@@ -159,15 +164,9 @@ export default function App() {
       setOwner(o)
       const r = loadRecord(o.keyHash)
       setRecord(r)
-      if (r) {
-        setSteps({
-          launch: { phase: r.steps.launch ? 'done' : 'idle', hash: r.steps.launch },
-          mint: { phase: r.steps.mint ? 'done' : 'idle', hash: r.steps.mint },
-          deposit: { phase: r.steps.deposit ? 'done' : 'idle', hash: r.steps.deposit },
-        })
-      }
+      setSteps(stepsOf(r))
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The wallet refused the connection.')
+      setError(friendly(e, t))
     } finally {
       setConnecting(null)
     }
@@ -178,11 +177,12 @@ export default function App() {
     setRecord(null)
     setAccountLovelace(null)
     setAgentLovelace(null)
+    setIssueError(null)
   }
 
   async function issue(cap: bigint, dep: bigint, fee: bigint) {
     if (!owner) return
-    setError(null)
+    setIssueError(null)
     setCreating(true)
     let r: AccountRecord =
       record && record.status !== 'closed'
@@ -210,10 +210,10 @@ export default function App() {
       setFlash((f) => f + 1)
       await refresh(r, owner)
     } catch (e) {
-      setError(friendly(e))
+      setIssueError(friendly(e, t))
       setSteps((s) => {
         const next = { ...s }
-        for (const k of Object.keys(next) as Step[]) if (next[k].phase === 'sign') next[k] = { phase: 'idle' }
+        for (const k of STEPS) if (next[k].phase === 'sign') next[k] = { phase: 'idle' }
         return next
       })
     } finally {
@@ -238,11 +238,11 @@ export default function App() {
         update({ status: 'paid', txHash: out.hash })
         setFlash((f) => f + 1)
       } else {
-        update({ status: 'refused', rule: out.rule, reason: out.reason })
+        update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
         setShudder((s) => s + 1)
       }
     } catch (e) {
-      update({ status: 'refused', rule: 'Not sent', reason: friendly(e) })
+      update({ status: 'refused', rule: 'notsent', reason: friendly(e, t) })
       setShudder((s) => s + 1)
     }
     refresh(r, owner)
@@ -256,7 +256,7 @@ export default function App() {
       setFlash((f) => f + 1)
       await refresh(record, owner)
     } catch (e) {
-      setError(friendly(e))
+      setError(friendly(e, t))
     }
   }
 
@@ -269,7 +269,7 @@ export default function App() {
       setAccountLovelace(0n)
       await refresh(null, owner)
     } catch (e) {
-      setError(friendly(e))
+      setError(friendly(e, t))
     }
   }
 
@@ -278,7 +278,7 @@ export default function App() {
     forgetRecord(owner.keyHash)
     setRecord(null)
     setAccountLovelace(null)
-    setSteps({ launch: { phase: 'idle' }, mint: { phase: 'idle' }, deposit: { phase: 'idle' } })
+    setSteps(stepsOf(null))
   }
 
   const view: 'specimen' | 'issue' | 'open' | 'closed' = !owner
@@ -292,15 +292,28 @@ export default function App() {
   return (
     <div className="shell" data-view={view}>
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Huar, home">
+        <a className="brand" href="/" aria-label="Huar">
           <Mark />
           <span className="wide">Huar</span>
         </a>
-        <div className="net" title={`Chain data from ${providerName}`}>
+        <div className="net" title={`${t('foot.data')}: ${providerName}`}>
           <i className="live" aria-hidden="true" />
           <span>
-            Preprod{tip ? <span className="muted"> · block {tip.toLocaleString('en')}</span> : null}
+            Preprod
+            {tip ? (
+              <span className="muted">
+                {' '}
+                · {t('top.block')} {tip.toLocaleString(lang)}
+              </span>
+            ) : null}
           </span>
+        </div>
+        <div className="lang" role="radiogroup" aria-label={t('top.lang')}>
+          {(['en', 'es'] as const).map((l) => (
+            <button key={l} type="button" role="radio" aria-checked={lang === l} onClick={() => setLang(l)}>
+              {l.toUpperCase()}
+            </button>
+          ))}
         </div>
         {owner ? (
           <div className="who">
@@ -308,18 +321,18 @@ export default function App() {
             <span className="who-addr">{short(owner.address, 10, 5)}</span>
             {ownerLovelace !== null && <span className="muted who-bal">{fmtAda(ownerLovelace, 0)} ADA</span>}
             <button type="button" className="btn ghost small" onClick={disconnect}>
-              Disconnect
+              {t('top.disconnect')}
             </button>
           </div>
         ) : (
-          <span className="muted who-hint">Test network · no real funds</span>
+          <span className="muted who-hint">{t('top.testnet')}</span>
         )}
       </header>
 
       {error && (
         <div className="alert" role="alert">
-          <b>That did not go through.</b> {error}
-          <button type="button" className="alert-x" onClick={() => setError(null)} aria-label="Dismiss">
+          <b>{t('alert.title')}</b> {error}
+          <button type="button" className="alert-x" onClick={() => setError(null)} aria-label={t('alert.dismiss')}>
             ×
           </button>
         </div>
@@ -334,6 +347,7 @@ export default function App() {
             record={record}
             steps={steps}
             creating={creating}
+            error={issueError}
             onIssue={issue}
           />
         )}
@@ -357,20 +371,13 @@ export default function App() {
       </main>
 
       <footer className="foot">
-        <span>
-          Built by team Hunuc on the contracts-library smart wallet. Cardano Preprod test network: test ADA only.
+        <span>{t('foot.built')}</span>
+        <span className="muted">
+          {t('foot.data')}: {providerName}
         </span>
-        <span className="muted">Chain data: {providerName}</span>
       </footer>
     </div>
   )
-}
-
-function friendly(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e)
-  if (/declined|refused|cancel|user/i.test(msg) && /sign|tx|transaction|user/i.test(msg)) return 'You declined the signature in your wallet.'
-  if (/insufficient|not enough|UTxO Balance/i.test(msg)) return 'Your wallet does not have enough test ADA. Get more from the Preprod faucet and try again.'
-  return shortError(msg)
 }
 
 // ============================================================
@@ -386,66 +393,58 @@ function Specimen({
   connecting: string | null
   onConnect: (id: string) => void
 }) {
+  const { t } = useI18n()
   const demo: Payment[] = [
-    { id: 'a', serial: 'HU-SPEC-IMEN·0001', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: 'Cloud hosting', at: Date.UTC(2026, 11, 9, 14, 2), status: 'paid', txHash: undefined },
-    { id: 'b', serial: 'HU-SPEC-IMEN·0002', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: 'Cloud hosting', at: Date.UTC(2026, 11, 9, 14, 9), status: 'refused', rule: 'Weekly cap', reason: 'This payment would bring the week to 24.00 of 20.00 ADA.' },
+    { id: 'a', serial: 'HU-SPEC-IMEN·0001', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 2), status: 'paid' },
+    { id: 'b', serial: 'HU-SPEC-IMEN·0002', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 9), status: 'refused', rule: 'cap', after: String(24n * ADA) },
   ]
   return (
     <>
       <section className="note specimen" aria-labelledby="hero-title">
         <Frame />
         <div className="note-head">
-          <span className="caps">Business account</span>
+          <span className="caps">{t('note.kind')}</span>
           <span className="serial-big">No. HU-SPEC-IMEN</span>
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0.6} tone="specimen" label="Specimen: 12 of 20 ADA of this week's cap spent">
+            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA">
               <span className="big">12.00</span>
-              <span className="of">of 20.00 ADA this week</span>
+              <span className="of">{t('open.weekShort', { cap: '20.00' })}</span>
             </Rosette>
           </div>
           <div className="note-copy">
             <h1 id="hero-title" className="wide hero">
-              Spending mandates your agents cannot break.
+              {t('hero.title')}
             </h1>
-            <p className="lede">
-              Huar is a business account on Cardano. Give an employee or an AI agent a weekly cap; the ledger refuses
-              every payment outside it, and you can close the account at any moment.
-            </p>
+            <p className="lede">{t('hero.lede')}</p>
             <div className="connect">
               {wallets.length > 0 ? (
                 wallets.map((w) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    className="btn"
-                    onClick={() => onConnect(w.id)}
-                    disabled={connecting !== null}
-                  >
+                  <button key={w.id} type="button" className="btn" onClick={() => onConnect(w.id)} disabled={connecting !== null}>
                     {w.icon ? <img src={w.icon} alt="" width={20} height={20} /> : <IconWallet />}
-                    {connecting === w.id ? 'Waiting for your wallet…' : `Connect ${w.name}`}
+                    {connecting === w.id ? t('hero.waiting') : t('hero.connect', { name: w.name })}
                   </button>
                 ))
               ) : (
                 <p className="hint">
-                  No Cardano wallet found in this browser. Install{' '}
+                  {t('hero.nowallet.1')}{' '}
                   <a href="https://www.lace.io" target="_blank" rel="noreferrer">
                     Lace
                   </a>
-                  , switch it to Preprod, and get test ADA from the{' '}
+                  {t('hero.nowallet.2')}{' '}
                   <a href="https://docs.cardano.org/cardano-testnets/tools/faucet" target="_blank" rel="noreferrer">
-                    faucet
+                    {t('hero.nowallet.faucet')}
                   </a>
                   .
                 </p>
               )}
             </div>
-            <p className="hint">Runs on the Preprod test network. Your wallet signs every step; Huar never holds your keys.</p>
+            <p className="hint">{t('hero.foot')}</p>
           </div>
         </div>
         <span className="overprint" aria-hidden="true">
-          Specimen
+          {t('specimen')}
         </span>
       </section>
       <Ledger payments={demo} cap={20n * ADA} specimen />
@@ -463,6 +462,7 @@ function Issue({
   record,
   steps,
   creating,
+  error,
   onIssue,
 }: {
   owner: OwnerWallet
@@ -470,33 +470,37 @@ function Issue({
   record: AccountRecord | null
   steps: Record<Step, StepState>
   creating: boolean
+  error: string | null
   onIssue: (cap: bigint, dep: bigint, fee: bigint) => void
 }) {
-  const resuming = !!record && record.status === 'creating'
+  const { t } = useI18n()
+  const started = !!record && (record.status === 'creating' || !!record.steps.launch)
+  const nextIdx = STEPS.findIndex((s) => steps[s].phase !== 'done')
+  const next = nextIdx === -1 ? 3 : nextIdx + 1
   const [cap, setCap] = useState(record ? fmtAda(BigInt(record.capLovelace), 0) : '20')
   const [dep, setDep] = useState(record ? fmtAda(BigInt(record.depositLovelace), 0).replace(/,/g, '') : '60')
   const [fee, setFee] = useState(record ? fmtAda(BigInt(record.maxFeeLovelace), 0) : '3')
   const capL = toLovelace(cap)
   const depL = toLovelace(dep)
   const feeL = toLovelace(fee)
-  const needed = (depL ?? 0n) + AGENT_FUEL + 10n * ADA
-  const short_ = ownerLovelace !== null && ownerLovelace < needed
+  const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + 10n * ADA
+  const low = !started && ownerLovelace !== null && ownerLovelace < needed
   const valid = !!capL && capL >= ADA && !!depL && depL >= 5n * ADA && !!feeL && feeL >= ADA / 2n && feeL <= 10n * ADA
-  const preview = capL && depL ? Math.min(1.2, Number(depL) / Number(capL)) : 0
+  const stepName = (s: Step) => t(`step.${s}` as Key)
 
   return (
     <>
       <section className="note issue" aria-labelledby="issue-title">
         <Frame />
         <div className="note-head">
-          <span className="caps">Business account · unissued</span>
-          <span className="serial-big muted">No. pending</span>
+          <span className="caps">{t('note.unissued')}</span>
+          <span className="serial-big muted">{t('note.pending')}</span>
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0} preview={0} label={`Weekly cap of ${cap || 0} ADA`}>
+            <Rosette spent={0} label={`${cap || 0} ADA`}>
               <span className="big">{capL ? fmtAda(capL, 0) : '—'}</span>
-              <span className="of">ADA weekly cap</span>
+              <span className="of">{t('issue.cap')}</span>
             </Rosette>
           </div>
           <form
@@ -507,60 +511,75 @@ function Issue({
             }}
           >
             <h1 id="issue-title" className="wide title">
-              Issue a business account
+              {t('issue.title')}
             </h1>
-            <p className="lede">
-              You set the mandate; Cardano enforces it. Your agent gets its own key and can only pay inside these limits.
-            </p>
+            <dl className="roles">
+              <div>
+                <dt>{t('issue.role.you')}</dt>
+                <dd>{t('issue.role.you.d')}</dd>
+              </div>
+              <div>
+                <dt>{t('issue.role.agent')}</dt>
+                <dd>{t('issue.role.agent.d')}</dd>
+              </div>
+              <div>
+                <dt>{t('issue.role.ledger')}</dt>
+                <dd>{t('issue.role.ledger.d')}</dd>
+              </div>
+            </dl>
             <div className="fields">
               <div className="field">
-                <label htmlFor="cap">Weekly cap for the agent</label>
-                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || resuming} invalid={!capL || capL < ADA} />
+                <label htmlFor="cap">{t('issue.cap')}</label>
+                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={!capL || capL < ADA} />
               </div>
               <div className="field">
-                <label htmlFor="dep">First deposit</label>
-                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || resuming} invalid={!depL || depL < 5n * ADA} />
+                <label htmlFor="dep">{t('issue.deposit')}</label>
+                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={!depL || depL < 5n * ADA} />
               </div>
               <div className="field">
-                <label htmlFor="fee">Fee cap per payment</label>
-                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || resuming} invalid={!feeL} />
+                <label htmlFor="fee">{t('issue.fee')}</label>
+                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={!feeL} />
               </div>
             </div>
-            <p className="hint">
-              You will sign three times in {owner.name}. Besides the deposit, {fmtAda(AGENT_FUEL, 0)} ADA go to the agent for
-              its own fees and about 4 ADA are held as refundable rule deposits.
-              {preview > 1 ? ' The deposit is larger than one week of cap, so the cap is what limits the agent.' : ''}
-            </p>
-            {short_ && (
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0) })}</p>}
+            {low && (
               <p className="error-text">
-                Your wallet holds {fmtAda(ownerLovelace ?? 0n, 0)} ADA; this needs about {fmtAda(needed, 0)} ADA. Lower the
-                deposit or get test ADA from the faucet.
+                {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}
               </p>
             )}
+            {started && !creating && next <= 3 && (
+              <div className="paused" role="status">
+                <b>{t('issue.paused.title', { n: next, step: stepName(STEPS[next - 1]) })}</b>{' '}
+                {error && <span className="paused-why">{error}</span>}
+                <p>{t('issue.paused.body', { n: next, wallet: owner.name })}</p>
+              </div>
+            )}
+            {error && !started && !creating && <p className="error-text">{error}</p>}
             <div className="actions">
-              <button type="submit" className="btn" disabled={!valid || creating || short_}>
+              <button type="submit" className="btn" disabled={!valid || creating || low}>
                 <IconShield />
-                {creating ? 'Issuing…' : resuming ? 'Resume issuing' : 'Issue account'}
+                {creating ? t('issue.going') : started ? t('issue.resume', { n: next }) : t('issue.go')}
               </button>
             </div>
           </form>
         </div>
-        <ol className="steps" aria-label="Issuing steps">
+        <ol className="steps" aria-label={t('issue.steps')}>
           {STEPS.map((s, i) => {
-            const st = steps[s.id]
+            const st = steps[s]
+            const stalled = !creating && started && i + 1 === next
             return (
-              <li key={s.id} className={`ticket is-${st.phase}`}>
+              <li key={s} className={`ticket is-${stalled ? 'stalled' : st.phase}`}>
                 <span className="ticket-n">{i + 1}</span>
                 <div>
-                  <b>{s.title}</b>
+                  <b>{stepName(s)}</b>
                   <span className="ticket-state">
                     {st.phase === 'sign'
-                      ? 'Sign in your wallet'
+                      ? t('step.sign')
                       : st.phase === 'confirm'
-                        ? 'Confirming on chain…'
+                        ? t('step.confirm')
                         : st.phase === 'done'
-                          ? 'Confirmed'
-                          : s.text}
+                          ? t('step.done')
+                          : t(`step.${s}.d` as Key)}
                   </span>
                   {st.hash && <TxLink hash={st.hash} />}
                 </div>
@@ -605,11 +624,11 @@ function Open({
   onDeposit: (amount: bigint) => Promise<void>
   onClose: () => Promise<void>
 }) {
+  const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
   const serial = scripts ? serialOf(scripts.accountHash) : '…'
-  const week = capAfter(record, 0n, now)
-  const spent = week.spentBefore
+  const spent = capAfter(record, 0n, now).spentBefore
   const busy = record.payments.some((p) => p.status === 'signing')
 
   const [amount, setAmount] = useState('5')
@@ -641,7 +660,7 @@ function Open({
         <Frame />
         <div className="note-head">
           <h1 id="acct-title" className="caps">
-            Business account
+            {t('note.kind')}
           </h1>
           <span className="serial-big">No. {serial}</span>
         </div>
@@ -651,16 +670,16 @@ function Open({
               spent={Number(spent) / Number(cap)}
               preview={amountL ? Number(amountL) / Number(cap) : 0}
               shudder={shudder}
-              label={`${fmtAda(spent)} of ${fmtAda(cap)} ADA of this week's cap spent`}
+              label={`${fmtAda(spent)} / ${fmtAda(cap)} ADA`}
             >
               <span className="big">{fmtAda(spent)}</span>
-              <span className="of">of {fmtAda(cap)} ADA this week</span>
+              <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
             </Rosette>
-            <p className="resets muted">Cap resets in {untilReset(now)}</p>
+            <p className="resets muted">{t('open.resets', { t: untilReset(now) })}</p>
           </div>
           <div className="note-copy">
             <div className="holds">
-              <span className="caps muted">Holds</span>
+              <span className="caps muted">{t('open.holds')}</span>
               <span className="holds-amt">
                 {accountLovelace === null ? '…' : fmtAda(accountLovelace)}
                 <small>ADA</small>
@@ -669,30 +688,30 @@ function Open({
             <Microprint />
             <dl className="mandate">
               <div>
-                <dt>Weekly cap</dt>
-                <dd>{fmtAda(cap)} ADA, counted from Thursday 00:00 UTC</dd>
+                <dt>{t('rule.cap')}</dt>
+                <dd>{t('rule.cap.d', { cap: fmtAda(cap) })}</dd>
               </div>
               <div>
-                <dt>Fee cap</dt>
-                <dd>{fmtAda(BigInt(record.maxFeeLovelace))} ADA per payment</dd>
+                <dt>{t('rule.fee')}</dt>
+                <dd>{t('rule.fee.d', { fee: fmtAda(BigInt(record.maxFeeLovelace)) })}</dd>
               </div>
               <div>
-                <dt>Operator</dt>
+                <dt>{t('rule.op')}</dt>
                 <dd>
-                  Agent key {short(agentKey, 6, 4)} <span className="muted">(held in this browser)</span>
+                  {t('rule.op.d', { key: short(agentKey, 6, 4) })} <span className="muted">{t('rule.op.held')}</span>
                 </dd>
               </div>
               <div className="unset">
-                <dt>Approved payees</dt>
-                <dd>Not enforced on this account yet</dd>
+                <dt>{t('rule.payees')}</dt>
+                <dd>{t('rule.notyet')}</dd>
               </div>
               <div className="unset">
-                <dt>Owner co-sign above</dt>
-                <dd>Not enforced on this account yet</dd>
+                <dt>{t('rule.cosign')}</dt>
+                <dd>{t('rule.notyet')}</dd>
               </div>
               <div>
-                <dt>Emergency close</dt>
-                <dd>You, at any moment</dd>
+                <dt>{t('rule.close')}</dt>
+                <dd>{t('rule.close.d')}</dd>
               </div>
             </dl>
             <div className="note-actions">
@@ -710,7 +729,7 @@ function Open({
                     setDepBusy(false)
                   }}
                 >
-                  {depBusy ? 'Depositing…' : 'Deposit'}
+                  {depBusy ? t('open.depositing') : t('open.deposit')}
                 </button>
               </div>
               {closeArm ? (
@@ -727,21 +746,21 @@ function Open({
                     }}
                   >
                     <IconLock />
-                    {closeBusy ? 'Closing…' : 'Confirm: return everything to me'}
+                    {closeBusy ? t('open.closing') : t('open.close.confirm')}
                   </button>
                   <button type="button" className="btn ghost" onClick={() => setCloseArm(false)} disabled={closeBusy}>
-                    Keep open
+                    {t('open.keep')}
                   </button>
                 </div>
               ) : (
                 <button type="button" className="btn ghost close-btn" onClick={() => setCloseArm(true)}>
-                  <IconLock /> Emergency close
+                  <IconLock /> {t('open.close')}
                 </button>
               )}
             </div>
             {scripts && (
               <p className="hint addr">
-                Account address <AddrLink address={scripts.accountAddress} />
+                {t('open.address')} <AddrLink address={scripts.accountAddress} />
               </p>
             )}
           </div>
@@ -751,31 +770,29 @@ function Open({
       <section className="console" aria-labelledby="console-title">
         <div className="console-head">
           <h2 id="console-title" className="wide">
-            <IconAgent /> Agent console
+            <IconAgent /> {t('console.title')}
           </h2>
-          <p className="muted">
-            Plays your operator: an AI agent or an employee with its own key. Try payments; the rules decide, not this app.
-          </p>
+          <p className="muted">{t('console.lede')}</p>
         </div>
         <div className="console-grid">
           <div className="field">
-            <span className="label">Pay to</span>
-            <div className="seg" role="radiogroup" aria-label="Payee">
+            <span className="label">{t('console.payto')}</span>
+            <div className="seg" role="radiogroup" aria-label={t('console.payto')}>
               <button type="button" role="radio" aria-checked={payeeMode === 'supplier'} onClick={() => setPayeeMode('supplier')}>
-                Demo supplier
+                {t('console.supplier')}
               </button>
               <button type="button" role="radio" aria-checked={payeeMode === 'custom'} onClick={() => setPayeeMode('custom')}>
-                Another address
+                {t('console.other')}
               </button>
             </div>
             {payeeMode === 'supplier' ? (
               <span className="hint">
-                A test address made in this browser {supplier && <AddrLink address={supplier} />}
+                {t('console.supplier.d')} {supplier && <AddrLink address={supplier} />}
               </span>
             ) : (
               <div className="input">
                 <input
-                  aria-label="Payee address"
+                  aria-label={t('console.other')}
                   placeholder="addr_test1…"
                   value={custom}
                   onChange={(e) => setCustom(e.target.value)}
@@ -785,7 +802,7 @@ function Open({
             )}
           </div>
           <div className="field">
-            <label htmlFor="amt">Amount</label>
+            <label htmlFor="amt">{t('console.amount')}</label>
             <AdaInput id="amt" value={amount} onChange={setAmount} disabled={busy} invalid={!amountL} />
             <div className="chips">
               <button type="button" onClick={() => setAmount('5')}>
@@ -793,11 +810,11 @@ function Open({
               </button>
               {cap > spent && (
                 <button type="button" onClick={() => setAmount(fmtAda(cap - spent).replace(/,/g, ''))}>
-                  Rest of the week
+                  {t('console.rest')}
                 </button>
               )}
               <button type="button" className="over" onClick={() => setAmount(fmtAda(cap - spent + 2n * ADA).replace(/,/g, ''))}>
-                Over the cap
+                {t('console.over')}
               </button>
             </div>
           </div>
@@ -805,16 +822,15 @@ function Open({
             {amountL ? (
               over ? (
                 <>
-                  <b>Over the cap by {fmtAda(after - cap)} ADA.</b> The cap rule will refuse it on chain. Send it anyway to
-                  watch it bounce.
+                  <b>{t('console.overBy', { x: fmtAda(after - cap) })}</b> {t('console.overBy.d')}
                 </>
               ) : (
                 <>
-                  <b>Within the mandate.</b> The week would stand at {fmtAda(after)} of {fmtAda(cap)} ADA.
+                  <b>{t('console.within')}</b> {t('console.within.d', { after: fmtAda(after), cap: fmtAda(cap) })}
                 </>
               )
             ) : (
-              'Enter an amount in ADA.'
+              t('console.enter')
             )}
           </div>
           <div className="console-actions">
@@ -822,14 +838,14 @@ function Open({
               type="button"
               className={`btn ${over ? 'danger' : ''}`}
               disabled={busy || !amountL || !payeeOk}
-              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? 'Demo supplier' : 'Custom address', amountL)}
+              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? t('console.supplier') : t('console.custom'), amountL)}
             >
-              {busy ? 'Agent is paying…' : 'Send as agent'}
+              {busy ? t('console.sending') : t('console.send')}
               {!busy && <IconArrow />}
             </button>
             <span className="hint">
-              Agent's own ADA for fees: {agentLovelace === null ? '…' : fmtAda(agentLovelace)}
-              {agentAddress && <Copy text={agentAddress} label="Copy the agent's address" />}
+              {t('console.fuel', { x: agentLovelace === null ? '…' : fmtAda(agentLovelace) })}
+              {agentAddress && <Copy text={agentAddress} label={t('console.copy')} />}
             </span>
           </div>
         </div>
@@ -845,43 +861,41 @@ function Open({
 // ============================================================
 
 function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: () => void }) {
+  const { t } = useI18n()
   return (
     <>
       <section className="note closed" aria-labelledby="closed-title">
         <Frame />
         <div className="note-head">
-          <span className="caps">Business account</span>
-          <span className="serial-big muted">Cancelled</span>
+          <span className="caps">{t('note.kind')}</span>
+          <span className="serial-big muted">{t('note.cancelled')}</span>
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0} tone="specimen" label="Closed account">
+            <Rosette spent={0} tone="specimen" label="0 ADA">
               <span className="big">0.00</span>
-              <span className="of">ADA left in the account</span>
+              <span className="of">{t('closed.left')}</span>
             </Rosette>
           </div>
           <div className="note-copy">
             <h1 id="closed-title" className="wide title">
-              Account closed
+              {t('closed.title')}
             </h1>
-            <p className="lede">
-              Everything the account held is back in your wallet, and its rules were removed from the chain. The agent's key
-              can no longer pay from it.
-            </p>
+            <p className="lede">{t('closed.lede')}</p>
             {record.steps.close && (
               <p className="hint">
-                Close transaction <TxLink hash={record.steps.close} />
+                {t('closed.tx')} <TxLink hash={record.steps.close} />
               </p>
             )}
             <div className="actions">
               <button type="button" className="btn" onClick={onStartOver}>
-                Issue a new account
+                {t('closed.again')}
               </button>
             </div>
           </div>
         </div>
         <span className="overprint cancelled" aria-hidden="true">
-          Cancelled
+          {t('note.cancelled')}
         </span>
       </section>
       <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} />

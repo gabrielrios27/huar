@@ -29,7 +29,7 @@ import {
 } from '@meshsdk/core'
 
 import { NETWORK, NETWORK_ID, provider } from './provider'
-import type { AccountRecord, Payment, Ref } from './store'
+import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
 import type { OwnerWallet } from './wallet'
 
 export const ADA = 1_000_000n
@@ -276,7 +276,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
 
 export type PayOutcome =
   | { ok: true; hash: string; period: number; accSpend: bigint }
-  | { ok: false; rule: string; reason: string }
+  | { ok: false; rule: RefusalRule; reason?: string; after?: bigint }
 
 /** What the cap rule will hold after paying `lovelace` now. */
 export function capAfter(r: AccountRecord, lovelace: bigint, now = Date.now()) {
@@ -301,7 +301,7 @@ export async function agentPay(
   if (!accountUtxo || !settingsUtxo) throw new Error('The account or its rulebook was not found on chain.')
   const w = capAfter(r, lovelace)
   if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
-    return { ok: false, rule: 'Balance', reason: 'The account does not hold enough ADA for this payment.' }
+    return { ok: false, rule: 'balance' }
   }
   const parts = walletSpendParts({
     script: s.account,
@@ -322,13 +322,8 @@ export async function agentPay(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     const overCap = w.accSpend > BigInt(r.capLovelace)
-    return {
-      ok: false,
-      rule: overCap ? 'Weekly cap' : /fee/i.test(msg) ? 'Fee cap' : 'Ledger',
-      reason: overCap
-        ? `The cap script refused it: this payment would bring the week to ${fmtAda(w.accSpend)} of ${fmtAda(BigInt(r.capLovelace))} ADA.`
-        : shortError(msg),
-    }
+    if (overCap) return { ok: false, rule: 'cap', after: w.accSpend }
+    return { ok: false, rule: /fee/i.test(msg) ? 'fee' : 'ledger', reason: shortError(msg) }
   }
 }
 

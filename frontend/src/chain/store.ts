@@ -1,5 +1,7 @@
 export type Ref = { txHash: string; outputIndex: number }
 
+export type RefusalRule = 'cap' | 'fee' | 'balance' | 'ledger' | 'notsent'
+
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
 export type Payment = {
@@ -10,8 +12,12 @@ export type Payment = {
   payeeLabel: string
   at: number
   status: PaymentStatus
-  rule?: string
+  /** Which rule refused it: cap, fee, balance, ledger or notsent. */
+  rule?: RefusalRule
+  /** Raw detail (an error message) when no rule explains it. */
   reason?: string
+  /** For a cap refusal: what the week would have reached. */
+  after?: string
   txHash?: string
 }
 
