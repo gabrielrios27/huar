@@ -29,6 +29,7 @@ import {
   type UTxO,
 } from '@meshsdk/core'
 
+import { cosignAboveScript, payeeAllowListScript, paymentCredential } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
 import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
 import type { OwnerWallet } from './wallet'
@@ -129,14 +130,24 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const fee = feeCapScript({ ...pinned, maxFee: Number(r.maxFeeLovelace) })
   const capHash = resolveScriptHash(cap.code, cap.version)
   const feeHash = resolveScriptHash(fee.code, fee.version)
+  // Our own rules, when the account was issued with them.
+  const payee = r.approved?.length
+    ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => paymentCredential(p.address)) })
+    : null
+  const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
+  const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
+  const cosignHash = cosign ? resolveScriptHash(cosign.code, cosign.version) : null
   const datumWith = (period: number, accSpend: number): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
       { scriptHash: feeHash, data: 0 },
+      ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
+      ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
     ],
     depositors: [],
   })
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules: [cap, fee], capHash, feeHash, datumWith, agentKeyHash }
+  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : [])]
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, capHash, feeHash, payeeHash, cosignHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -328,6 +339,8 @@ export async function agentPay(
   payee: string,
   lovelace: bigint,
   onSigned: (h: string) => void,
+  /** The owner's wallet, when the owner co-signs (cosign_above). */
+  cosigner?: OwnerWallet,
 ): Promise<PayOutcome> {
   const agent = await agentOf(r.agentWords)
   const s = deriveScripts(r, agent.keyHash)
@@ -350,14 +363,16 @@ export async function agentPay(
     payoutAddress: payee,
     payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
     changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
-    signers: [agent.keyHash],
+    signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
     spenderScripts: s.rules,
     validFrom: w.from,
     validUntil: w.until,
   })
+  let built: Awaited<ReturnType<typeof builder.build>>
   try {
-    const res = await run(parts, agent.wallet, onSigned)
-    return { ok: true, hash: res.hash, period: w.period, accSpend: w.accSpend }
+    // Building evaluates every rule's script: a refusal surfaces here,
+    // before anything is signed or sent.
+    built = await builder.build(parts, { payer: agent.wallet })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
@@ -365,9 +380,17 @@ export async function agentPay(
     // The evaluator names the script that failed: that is the rule that refused.
     if (msg.includes(s.capHash)) return { ok: false, rule: 'cap', after: w.accSpend }
     if (msg.includes(s.feeHash)) return { ok: false, rule: 'fee', reason: shortError(msg) }
+    if (s.payeeHash && msg.includes(s.payeeHash)) return { ok: false, rule: 'payee' }
+    if (s.cosignHash && msg.includes(s.cosignHash)) return { ok: false, rule: 'cosign' }
     if (overCap && /script evaluation failed/i.test(msg)) return { ok: false, rule: 'cap', after: w.accSpend }
     return { ok: false, rule: 'ledger', reason: shortError(msg) }
   }
+  await built.sign() // the agent's key
+  if (cosigner) await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
+  await built.submit()
+  onSigned(built.txHash)
+  await waitForTx(built.txHash)
+  return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
 }
 
 // ---------- the agent's own ADA (fees and collateral) ----------

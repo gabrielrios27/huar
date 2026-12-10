@@ -6,6 +6,8 @@ import { short, TxLink } from './parts'
 const RULE: Record<string, Key> = {
   cap: 'why.cap',
   fee: 'why.fee',
+  payee: 'why.payee',
+  cosign: 'why.cosign',
   balance: 'why.balance',
   ledger: 'why.ledger',
   notsent: 'why.notsent',
@@ -55,6 +57,10 @@ export function Ledger({
             const why =
               p.rule === 'cap' && p.after
                 ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
+                : p.rule === 'payee'
+                  ? t('why.payee.d')
+                  : p.rule === 'cosign'
+                    ? t('why.cosign.d')
                 : p.rule === 'balance'
                   ? t('why.balance.d')
                   : p.reason === 'INTERRUPTED'
@@ -84,6 +90,7 @@ export function Ledger({
                   </span>
                   {p.txHash && <TxLink hash={p.txHash}>{short(p.txHash, 6, 4)}</TxLink>}
                 </div>
+                {p.cosigned && <span className="cosigned">✓ {t('ledger.cosigned')}</span>}
                 {p.status === 'refused' && (
                   <p className="why">
                     <b>{p.rule ? t(RULE[p.rule] ?? 'why.ledger') : t('why.ledger')}.</b> {why}

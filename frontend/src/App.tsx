@@ -24,6 +24,7 @@ import {
   shortError,
   WEEK_MS,
 } from './chain/huar'
+import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
@@ -57,6 +58,8 @@ function untilReset(now: number) {
   const h = Math.floor((m % 1440) / 60)
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
+
+type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
 
 /** Payments left "signing" by a closed tab: settle them from the chain. */
 async function reconcile(r: AccountRecord): Promise<AccountRecord> {
@@ -212,7 +215,7 @@ export default function App() {
     setIssueError(null)
   }
 
-  async function issue(cap: bigint, dep: bigint, fee: bigint) {
+  async function issue({ cap, dep, fee, approved, cosign }: IssueTerms) {
     if (!owner) return
     setIssueError(null)
     setCreating(true)
@@ -227,6 +230,8 @@ export default function App() {
             maxFeeLovelace: fee.toString(),
             depositLovelace: dep.toString(),
             periodMs: WEEK_MS,
+            ...(approved.length ? { approved } : {}),
+            ...(cosign !== null ? { cosignLovelace: cosign.toString() } : {}),
             steps: {},
             status: 'draft',
             period: 0,
@@ -254,8 +259,8 @@ export default function App() {
     }
   }
 
-  async function pay(payee: string, payeeLabel: string, amount: bigint) {
-    if (!record) return
+  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean) {
+    if (!record || (cosign && !owner)) return
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = newPayment(record, serialBase, payee, payeeLabel, amount)
     let r: AccountRecord = { ...record, payments: [...record.payments, p] }
@@ -265,11 +270,11 @@ export default function App() {
       persist(r)
     }
     try {
-      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }))
+      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined)
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
-        update({ status: 'paid', txHash: out.hash })
+        update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined })
         setFlash((f) => f + 1)
       } else {
         update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
@@ -395,6 +400,7 @@ export default function App() {
             steps={steps}
             creating={creating}
             error={issueError}
+            supplier={supplier}
             onIssue={issue}
           />
         )}
@@ -411,6 +417,7 @@ export default function App() {
             shudder={shudder}
             flash={flash}
             onPay={pay}
+            ownerName={owner?.name ?? "Lace"}
             onDeposit={addFunds}
             onFuel={fuelAgent}
             onClose={close}
@@ -512,6 +519,7 @@ function Issue({
   steps,
   creating,
   error,
+  supplier,
   onIssue,
 }: {
   owner: OwnerWallet
@@ -520,7 +528,8 @@ function Issue({
   steps: Record<Step, StepState>
   creating: boolean
   error: string | null
-  onIssue: (cap: bigint, dep: bigint, fee: bigint) => void
+  supplier: string
+  onIssue: (terms: IssueTerms) => void
 }) {
   const { t } = useI18n()
   const started = !!record && (record.status === 'creating' || !!record.steps.launch)
@@ -532,9 +541,24 @@ function Issue({
   const capL = toLovelace(cap)
   const depL = toLovelace(dep)
   const feeL = toLovelace(fee)
-  const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + 10n * ADA
+  const ours = hasMandateScripts()
+  const [cos, setCos] = useState(record?.cosignLovelace ? fmtAda(BigInt(record.cosignLovelace), 0) : '10')
+  const cosL = toLovelace(cos)
+  const [extra, setExtra] = useState<{ address: string; label: string }[]>(record?.approved?.filter((p) => p.address !== supplier) ?? [])
+  const [draft, setDraft] = useState('')
+  const draftOk = (() => {
+    try {
+      return draft.trim().startsWith('addr_test') && !!paymentCredential(draft.trim())
+    } catch {
+      return false
+    }
+  })()
+  const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
+  const rulesCount = ours ? 4 : 2
+  const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + BigInt(rulesCount) * 2n * ADA + 4n * ADA
   const low = !started && ownerLovelace !== null && ownerLovelace < needed
-  const valid = !!capL && capL >= ADA && !!depL && depL >= 5n * ADA && !!feeL && feeL >= ADA / 2n && feeL <= 10n * ADA
+  const valid =
+    !!capL && capL >= ADA && !!depL && depL >= 5n * ADA && !!feeL && feeL >= ADA / 2n && feeL <= 10n * ADA && (!ours || (cosL !== null && !!supplier))
   const stepName = (s: Step) => t(`step.${s}` as Key)
 
   return (
@@ -556,7 +580,7 @@ function Issue({
             className="note-copy"
             onSubmit={(e) => {
               e.preventDefault()
-              if (valid && capL && depL && feeL) onIssue(capL, depL, feeL)
+              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null })
             }}
           >
             <h1 id="issue-title" className="wide title">
@@ -590,7 +614,55 @@ function Issue({
                 <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={!feeL} />
               </div>
             </div>
-            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0) })}</p>}
+            {ours && (
+              <div className="fields fields-2">
+                <div className="field">
+                  <span className="label" id="payees-label">{t('issue.payees')}</span>
+                  <ul className="payees" aria-labelledby="payees-label">
+                    {approved.map((p) => (
+                      <li key={p.address}>
+                        <span>{p.label.startsWith('console.') ? t(p.label as Key) : p.label}</span>
+                        <span className="muted">{short(p.address, 10, 4)}</span>
+                        {p.address !== supplier && !started && (
+                          <button type="button" className="chip-x" aria-label={t('issue.payees.remove')} onClick={() => setExtra((x) => x.filter((y) => y.address !== p.address))}>
+                            ×
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  {!started && (
+                    <div className="add-payee">
+                      <input
+                        aria-label={t('issue.payees.add')}
+                        placeholder={t('issue.payees.add')}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        disabled={creating}
+                      />
+                      <button
+                        type="button"
+                        className="btn ghost small"
+                        disabled={!draftOk || creating}
+                        onClick={() => {
+                          const address = draft.trim()
+                          if (!approved.some((p) => p.address === address)) setExtra((x) => [...x, { address, label: t('issue.payees.yours', { n: x.length + 1 }) }])
+                          setDraft('')
+                        }}
+                      >
+                        {t('issue.payees.addBtn')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="field">
+                  <label htmlFor="cos">{t('issue.cosign')}</label>
+                  <AdaInput id="cos" value={cos} onChange={setCos} disabled={creating || started} invalid={cosL === null} />
+                  <span className="hint">{t('issue.cosign.d')}</span>
+                </div>
+              </div>
+            )}
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
             {low && (
               <p className="error-text">
                 {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}
@@ -657,6 +729,7 @@ function Open({
   supplier,
   shudder,
   flash,
+  ownerName,
   onPay,
   onDeposit,
   onFuel,
@@ -672,13 +745,17 @@ function Open({
   supplier: string
   shudder: number
   flash: number
-  onPay: (payee: string, label: string, amount: bigint) => Promise<void>
+  ownerName: string
+  onPay: (payee: string, label: string, amount: bigint, cosign: boolean) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
   onFuel: (amount: bigint) => Promise<void>
   onClose: () => Promise<void>
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
+  const cosignAt = record.cosignLovelace ? BigInt(record.cosignLovelace) : null
+  const approvedList = record.approved ?? []
+  const labelOf = (l: string) => (l.startsWith('console.') ? t(l as Key) : l)
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
   const serial = scripts ? serialOf(scripts.accountHash) : '…'
   const spent = capAfter(capState ?? { period: record.period, accSpend: BigInt(record.accSpend) }, record.periodMs, 0n, now).spentBefore
@@ -694,6 +771,21 @@ function Open({
   const over = after > cap
   const payee = payeeMode === 'supplier' ? supplier : custom.trim()
   const payeeOk = /^addr_test1[0-9a-z]{50,}$/.test(payee)
+  const left = cap > spent ? cap - spent : 0n
+  // What the rules will say, before anything is signed.
+  const unapproved = approvedList.length > 0 && payeeOk && !approvedList.some((p) => p.address === payee)
+  const needsOwner = cosignAt !== null && !!amountL && amountL > cosignAt
+  const verdict: 'enter' | 'over' | 'payee' | 'cosign' | 'ok' = !amountL
+    ? 'enter'
+    : over
+      ? 'over'
+      : unapproved
+        ? 'payee'
+        : needsOwner
+          ? 'cosign'
+          : 'ok'
+  const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
+  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 6n * ADA)
 
   const [depAmt, setDepAmt] = useState('20')
   const [depBusy, setDepBusy] = useState(false)
@@ -728,7 +820,7 @@ function Open({
               serial={serial}
               label={`${fmtAda(spent)} / ${fmtAda(cap)} ADA`}
             >
-              <span className="big">{fmtAda(spent)}</span>
+              <span className="big engraved">{fmtAda(spent)}</span>
               <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
             </Rosette>
             {amountL && amountL > 0n ? (
@@ -741,11 +833,18 @@ function Open({
             <div className="holds">
               <span className="caps muted">{t('open.holds')}</span>
               <span className="holds-amt">
-                {accountLovelace === null ? '…' : fmtAda(accountLovelace)}
+                <span className="engraved">{accountLovelace === null ? '…' : fmtAda(accountLovelace)}</span>
                 <small>ADA</small>
               </span>
             </div>
+            <p className="left-week">
+              {t('open.left', { x: fmtAda(left) })}
+              <span className="muted block">{t('open.resets', { t: untilReset(now) })}</span>
+            </p>
             <Microprint />
+            <p className="role-tag is-owner">
+              <IconShield /> {t('open.rulesBy')}
+            </p>
             <dl className="mandate">
               <div>
                 <dt>{t('rule.cap')}</dt>
@@ -762,10 +861,28 @@ function Open({
                   <span className="muted block">{t('rule.op.held')}</span>
                 </dd>
               </div>
-              <div className="unset">
-                <dt>{t('rule.unset')}</dt>
-                <dd>{t('rule.unset.d')}</dd>
-              </div>
+              {approvedList.length > 0 && (
+                <div>
+                  <dt>{t('rule.payees')}</dt>
+                  <dd>{approvedList.map((p) => labelOf(p.label)).join(' · ')}</dd>
+                </div>
+              )}
+              {cosignAt !== null && (
+                <div>
+                  <dt>{t('rule.cosign')}</dt>
+                  <dd>{t('rule.cosign.d', { x: fmtAda(cosignAt) })}</dd>
+                </div>
+              )}
+              {(approvedList.length === 0 || cosignAt === null) && (
+                <div className="unset">
+                  <dt>{t('rule.unset')}</dt>
+                  <dd>
+                    {[approvedList.length === 0 ? t('rule.payees') : null, cosignAt === null ? t('rule.cosign') : null]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </dd>
+                </div>
+              )}
               <div className="close-row">
                 <dt>{t('rule.close')}</dt>
                 <dd>
@@ -838,6 +955,7 @@ function Open({
           <h2 id="console-title" className="wide">
             <IconAgent /> {t('console.title')}
           </h2>
+          <p className="role-tag is-agent">{t('console.who')}</p>
           <p className="muted">{t('console.lede')}</p>
         </div>
         <div className="console-grid">
@@ -848,12 +966,12 @@ function Open({
                 {t('console.supplier')}
               </button>
               <button type="button" role="radio" aria-checked={payeeMode === 'custom'} onClick={() => setPayeeMode('custom')}>
-                {t('console.other')}
+                {approvedList.length > 0 ? t('console.other.na') : t('console.other')}
               </button>
             </div>
             {payeeMode === 'supplier' ? (
               <span className="hint">
-                {t('console.supplier.d')} {supplier && <AddrLink address={supplier} />}
+                {approvedList.length > 0 ? t('console.supplier.da') : t('console.supplier.d')} {supplier && <AddrLink address={supplier} />}
               </span>
             ) : (
               <div className="input">
@@ -874,6 +992,11 @@ function Open({
               <button type="button" onClick={() => setAmount('5')}>
                 5 ADA
               </button>
+              {cosignAt !== null && cosignAt + ADA <= left && (
+                <button type="button" onClick={() => setAmount(fmtAda(cosignAt + ADA).replace(/,/g, ''))}>
+                  {t('console.big')}
+                </button>
+              )}
               {cap > spent && (
                 <button type="button" onClick={() => setAmount(fmtAda(cap - spent).replace(/,/g, ''))}>
                   {t('console.rest')}
@@ -884,31 +1007,50 @@ function Open({
               </button>
             </div>
           </div>
-          <div className="verdict" data-over={over || undefined} aria-live="polite">
-            {amountL ? (
-              over ? (
-                <>
-                  <b>{t('console.overBy', { x: fmtAda(after - cap) })}</b> {t('console.overBy.d')}
-                </>
-              ) : (
-                <>
-                  <b>{t('console.within')}</b> {t('console.within.d', { after: fmtAda(after), cap: fmtAda(cap) })}
-                </>
-              )
-            ) : (
-              t('console.enter')
+          <div className="verdict" data-over={verdict === 'over' || verdict === 'payee' || undefined} data-owner={verdict === 'cosign' || undefined} aria-live="polite">
+            {verdict === 'enter' && t('console.enter')}
+            {verdict === 'over' && (
+              <>
+                <b>{t('console.overBy', { x: fmtAda(after - cap) })}</b> {t('console.overBy.d')}
+              </>
+            )}
+            {verdict === 'payee' && (
+              <>
+                <b>{t('console.notApproved')}</b> {t('console.notApproved.d')}
+              </>
+            )}
+            {verdict === 'cosign' && (
+              <>
+                <b>{t('console.needsYou', { x: fmtAda(cosignAt ?? 0n) })}</b> {t('console.needsYou.d', { wallet: ownerName })}
+              </>
+            )}
+            {verdict === 'ok' && (
+              <>
+                <b>{t('console.within')}</b> {t('console.within.d', { after: fmtAda(after), cap: fmtAda(cap) })}
+              </>
             )}
           </div>
           <div className="console-actions">
-            <button
-              type="button"
-              className={`btn ${over ? 'danger' : ''}`}
-              disabled={busy || !amountL || !payeeOk || (agentLovelace !== null && agentLovelace < 6n * ADA)}
-              onClick={() => amountL && onPay(payee, payeeMode === 'supplier' ? 'console.supplier' : 'console.custom', amountL)}
-            >
-              {busy ? t('console.sending') : t('console.send')}
-              {!busy && <IconArrow />}
-            </button>
+            {verdict === 'cosign' ? (
+              <>
+                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true)}>
+                  <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
+                </button>
+                <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false)}>
+                  {t('console.withoutMe')}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={`btn ${verdict === 'over' || verdict === 'payee' ? 'danger' : ''}`}
+                disabled={!canSend}
+                onClick={() => amountL && onPay(payee, payLabel, amountL, false)}
+              >
+                {busy ? t('console.sending') : t('console.send')}
+                {!busy && <IconArrow />}
+              </button>
+            )}
             <span className={`hint ${lowFuel ? 'warn' : ''}`}>
               {t('console.fuel', { x: agentLovelace === null ? '…' : fmtAda(agentLovelace) })}
               {agentAddress && <Copy text={agentAddress} label={t('console.copy')} />}
