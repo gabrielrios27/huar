@@ -35,7 +35,7 @@ import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
-import { archiveRecord, type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
+import { archiveRecord, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
@@ -200,9 +200,20 @@ export default function App() {
   }, [])
 
   const persist = useCallback((r: AccountRecord) => {
-    saveRecord(r)
-    setRecord(r)
+    // Refused when another tab holds a newer account: show that one instead.
+    setRecord(saveRecord(r) ? r : loadRecord(r.ownerKeyHash))
   }, [])
+
+  // Another tab saved or forgot this owner's record: follow it.
+  useEffect(() => {
+    if (!owner) return
+    const k = recordKey(owner.keyHash)
+    const on = (e: StorageEvent) => {
+      if (e.key === k) setRecord(loadRecord(owner.keyHash))
+    }
+    window.addEventListener('storage', on)
+    return () => window.removeEventListener('storage', on)
+  }, [owner])
 
   const sweeping = useRef(false)
   const seenTxs = useRef(new Set<string>())
