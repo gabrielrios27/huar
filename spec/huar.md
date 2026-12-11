@@ -131,10 +131,9 @@ hold:
 1. `blake2b_224(key)` is the owner's key hash.
 2. `signature` is a valid Ed25519 signature by `key` of the COSE
    `Sig_structure` `["Signature1", protected, h'', payload]`, where `payload`
-   is the text `huar-mandate-v1:` followed by the mandate's Plutus data CBOR,
-   which the script computes itself. `protected` is the wallet's protected
-   header, passed as is. The tag keeps a mandate signature apart from any
-   other message the owner signs (a login, another protocol's order).
+   is the mandate's **text** (below), which the script writes itself from the
+   mandate's fields. `protected` is the wallet's protected header, passed as
+   is.
 3. No other script's inputs are in the transaction: one payee output cannot
    satisfy the mandates of two accounts at once.
 4. `mandate.account` is this wallet's script hash.
@@ -144,6 +143,37 @@ hold:
 7. If `mandate.single_use` is `Some(ref)`, the transaction spends `ref`. Naming the
    account's current output makes the mandate single-use: the payment spends
    that output, so no later transaction can.
+8. `mandate.until` is a whole minute (a multiple of 60 000 ms): the text names
+   the deadline to the minute, so only then does it name it exactly.
+
+**The text.** The owner signs what they can read, and the chain checks that
+same text, so there is no translation between what the owner saw in their
+wallet and what is enforced (`lib/huar/legible.ak`; the app writes it with
+`frontend/src/chain/legible.ts`, and both are tested against the same strings):
+
+```
+Huar mandate v1
+Account: HU-8151-42ED (815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64)
+Pay to: addr_test1qpm43vwvzu0u0nrs8dm9gyh9n48y0z3yxl4t078963ejl0g2lawv6xqyxu9r4zxy0ztat76y99tuw2rj4g2x4xkkcaqqu5z7mr
+Up to: 15 ADA per payment
+Until: 2026-12-14 12:00 UTC
+Uses: once, spending e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8#1
+Your agent may make these payments without asking you again.
+```
+
+- `Account`: the serial the app shows, then the whole script hash.
+- `Pay to`: the payee's full bech32 address, checksum included, computed on
+  chain (CIP-19 bytes, BIP-173 checksum, prefix `addr_test`). The last six
+  characters a person checks are the checksum of the whole address.
+- `Up to`: the lovelace as ADA, exactly (`15.5`, `0.000001`).
+- `Until`: the deadline in UTC, `YYYY-MM-DD HH:MM`.
+- `Uses`: `any number, until the deadline`, or `once, spending <tx>#<index>`.
+
+Every field renders exactly, so two different mandates never share a text.
+The first line keeps a mandate signature apart from any other message the
+owner signs (a login, another protocol's order). Writing the text costs about
+2 M memory units and 0.8 G CPU steps (`aiken check`), a part of a transaction's
+budget, paid only by payments that use a mandate.
 
 `OwnerSigns` is the library's default redeemer for a spender script
 (`Constr 0 []`), so a payment without a mandate is built exactly as before.
@@ -181,9 +211,11 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | A spend with a backdated validity range claims an old period's budget | Rejected by `lovelace_spending_period_limit` |
 | Operator reuses a mandate for another payee, a larger amount or after its deadline | Rejected by `cosign_above`: the signed mandate fixes all three |
 | Operator uses a mandate signed for another account of the same owner | Rejected by `cosign_above`: the mandate names the account's script hash |
-| Operator edits a mandate's fields | Rejected by `cosign_above`: the signature covers the mandate's CBOR, which the script computes itself |
+| Operator edits a mandate's fields | Rejected by `cosign_above`: the signature covers the mandate's text, which the script writes itself from the fields |
+| A compromised page asks the owner to sign a mandate for another payee or amount | The owner's wallet shows the text the chain will check: the payee's whole address, the amount and the deadline. What the page shows elsewhere does not matter |
+| The owner signs the same mandate as binary data they cannot read | Not a mandate: only a signature over the text passes |
 | Operator spends two accounts with mandates to the same payee in one transaction, paying one output for both | Rejected by `cosign_above`: no other script inputs with a mandate |
-| A site asks the owner to `signData` a mandate disguised as something else | The payload starts with the readable tag `huar-mandate-v1:`; without it the signature is not a mandate |
+| A site asks the owner to `signData` a mandate disguised as something else | The text starts with `Huar mandate v1` and says what it allows; without it the signature is not a mandate |
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
 
 ## 8. Known limits
@@ -195,6 +227,10 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
   without the owner. The period cap still bounds the total.
 - A mandate cannot be revoked before its deadline, except by closing the
   account. Keep deadlines short, or make it single-use.
+- The mandate text is written for testnet addresses (`addr_test`). Mainnet
+  needs the `addr` prefix's checksum constant.
+- A readable mandate protects an owner who reads it. The text shows the whole
+  address; an owner who only glances at it can still sign the wrong payee.
 - The allow-list is fixed when the account is issued. Changing payees means
   closing the account and issuing a new one (or a future `UpdatePermissions`
   flow that unregisters and re-publishes the rule).

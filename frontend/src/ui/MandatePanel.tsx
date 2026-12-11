@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { fmtAda } from '../chain/huar'
+import { mandateText } from '../chain/legible'
 import type { SignedMandate } from '../chain/signedMandate'
 import type { Ref } from '../chain/store'
 import { useI18n } from '../i18n'
@@ -7,6 +8,7 @@ import { toLovelace } from './amount'
 import { AdaInput } from './parts'
 
 const HOUR = 3_600_000
+const MINUTE = 60_000
 const SPANS = [24, 72, 168] as const
 
 export type MandateTerms = Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 'until' | 'singleUse'>
@@ -17,6 +19,7 @@ export type MandateTerms = Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 
  * online. spec/huar.md §5.2.
  */
 export function MandatePanel({
+  accountHash,
   payees,
   labelOf,
   mandates,
@@ -27,6 +30,7 @@ export function MandatePanel({
   onSign,
   onForget,
 }: {
+  accountHash: string | null
   payees: { address: string; label: string }[]
   labelOf: (l: string) => string
   mandates: SignedMandate[]
@@ -44,6 +48,10 @@ export function MandatePanel({
   const [single, setSingle] = useState(false)
   const [signing, setSigning] = useState(false)
   const maxL = toLovelace(max)
+  // A whole minute: the signed text names the deadline to the minute.
+  const until = Math.floor((now + hours * HOUR) / MINUTE) * MINUTE
+  const terms = maxL && payee ? { payee, max: maxL.toString(), until, ...(single && accountRef ? { singleUse: accountRef } : {}) } : null
+  const text = terms && accountHash ? mandateText(accountHash, terms) : null
   const live = mandates.filter((m) => m.until > now)
   const when = (ms: number) =>
     new Date(ms).toLocaleString(lang === 'es' ? 'es-AR' : 'en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -74,16 +82,10 @@ export function MandatePanel({
         className="mandate-form"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!maxL || !payee) return
+          if (!terms) return
           setSigning(true)
           const label = payees.find((p) => p.address === payee)?.label ?? 'console.custom'
-          const ok = await onSign({
-            payee,
-            payeeLabel: label,
-            max: maxL.toString(),
-            until: Date.now() + hours * HOUR,
-            ...(single && accountRef ? { singleUse: accountRef } : {}),
-          })
+          const ok = await onSign({ ...terms, payeeLabel: label })
           setSigning(false)
           if (ok) setSingle(false)
         }}
@@ -116,7 +118,14 @@ export function MandatePanel({
           <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} disabled={signing || !accountRef} />
           <span>{t('mandate.single')}</span>
         </label>
-        <button type="submit" className="btn ghost small" disabled={disabled || signing || !maxL || !payee}>
+        {text && (
+          <div className="mandate-text">
+            <p className="label">{t('mandate.text', { wallet: walletName })}</p>
+            <pre>{text}</pre>
+            <p className="hint">{t('mandate.text.check', { end: payee.slice(-6) })}</p>
+          </div>
+        )}
+        <button type="submit" className="btn ghost small" disabled={disabled || signing || !text}>
           {signing ? t('mandate.signing', { wallet: walletName }) : t('mandate.sign', { wallet: walletName })}
         </button>
       </form>

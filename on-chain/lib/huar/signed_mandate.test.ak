@@ -1,7 +1,7 @@
 //// Signed mandates (spec/huar.md §5.2): `cosign_above` with a mandate the
 //// owner signed with CIP-30 `signData`. The signatures below were made by a
-//// throwaway key with MeshJS's `signData`, over the exact mandate CBOR these
-//// tests build (MeshJS and Aiken serialise it to the same bytes).
+//// throwaway key with MeshJS's `signData`, over the text of the mandates
+//// these tests build, as the app writes it (frontend/src/chain/legible.ts).
 
 use aiken/interval
 use cardano/address.{Address, Script, VerificationKey, from_script}
@@ -29,22 +29,23 @@ const ada = 1_000_000
 const until = 1_797_000_000_000
 
 /// blake2b_224 of `key`: the owner who signed.
-const owner = #"940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a"
+const owner = #"0aa09db6ee04154836833baac44697c620aede50ed5e20028600d97f"
 
-const key = #"a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db15"
+const key = #"5caa9167bc9d0619282d9b35c4f8c895cce85b2e4d6913e8f4696ae6abcdf190"
 
 const protected =
-  #"a30127045820a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db156761646472657373583900940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a74017cdd9d61c0b0b4507f11b72b9e6084d321f0aa5bc99f129b686e"
+  #"a301270458205caa9167bc9d0619282d9b35c4f8c895cce85b2e4d6913e8f4696ae6abcdf19067616464726573735839000aa09db6ee04154836833baac44697c620aede50ed5e20028600d97faf0b2543e04259c6d3038e718103ada9ca15257e75d18e5859b27490"
 
 const sig_reusable =
-  #"310a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07"
+  #"3e41cd8397daa340561c1d9b78cd5ac30f6618bfd223e8a913da1d28ff9b23f232ccbfecaa4d72c0d20edba925ef3a5e851d84b0449bda7a8be06acd42322902"
 
 const sig_single_use =
-  #"adb6c9be83bf7dfea096d19d84e4ee0cec4210e146ce5970bf9d3aec582fb92e8687f78409d444df30eecfc692cacf25001657042083fc55f15d703647241704"
+  #"9a2b43bc88f13ffb6165c6ed6b2f80c3045035c131d39b4f4a492bc6e46b35032aadbafdadbe3b30ac678a9cc345f44b042cb00f6b541a995029be6ef3ebb20b"
 
-/// The same key's signature of the mandate's CBOR without the tag.
-const sig_untagged =
-  #"63893cad5db70a7c8358db68e53940a5d8382a9907ab19c898d91f076a231878f8077c4c5cba4b95953791f7caba9f63efd29a20056a75639ff6ecdc4e8a5c00"
+/// The same key's signature of the same mandate in the previous format (a tag,
+/// then its CBOR): bytes the owner could not read.
+const sig_cbor =
+  #"f995a2491e23417f3f01701d9d98d0662eba87aefe3cbd5e90ab896b9eea1a92320c5b5370be91ef7718f020eb66d7377fa639b49bc040e2215f82f73f78080d"
 
 const first_ref =
   OutputReference {
@@ -215,7 +216,7 @@ test a_tampered_signature_is_refused() fail {
   ok(
     payment(15 * ada, supplier, until, first_ref),
     reusable(),
-    #"000a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07",
+    #"0000cd8397daa340561c1d9b78cd5ac30f6618bfd223e8a913da1d28ff9b23f232ccbfecaa4d72c0d20edba925ef3a5e851d84b0449bda7a8be06acd42322902",
   )
 }
 
@@ -245,10 +246,19 @@ test a_reusable_signature_does_not_make_a_single_use_mandate() fail {
   ok(payment(15 * ada, supplier, until, first_ref), single_use(), sig_reusable)
 }
 
-test a_signature_without_the_tag_is_not_a_mandate() fail {
-  // The owner's real signature of the bare mandate CBOR: a message that some
-  // other site could have asked for.
-  ok(payment(15 * ada, supplier, until, first_ref), reusable(), sig_untagged)
+test a_signature_of_bytes_the_owner_could_not_read_is_not_a_mandate() fail {
+  // The owner's real signature of the same mandate as CBOR: valid, but not
+  // over the text the chain writes.
+  ok(payment(15 * ada, supplier, until, first_ref), reusable(), sig_cbor)
+}
+
+test a_deadline_must_be_a_whole_minute() fail {
+  // 30 seconds past the signed deadline reads the same to the minute: refused.
+  ok(
+    payment(15 * ada, supplier, until, first_ref),
+    Mandate { ..reusable(), until: until + 30_000 },
+    sig_reusable,
+  )
 }
 
 test one_payee_output_does_not_pay_two_accounts_mandates() fail {

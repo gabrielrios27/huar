@@ -1445,3 +1445,20 @@ input.memo:focus {
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
+
+.mandate-text {
+  grid-column: 1 / -1;
+}
+
+.mandate-text pre {
+  margin: 0.35rem 0;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(99% 0.003 165);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
