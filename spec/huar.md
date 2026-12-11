@@ -18,6 +18,7 @@ the mandate allows:
 | Pay only to approved payees | `payee_allow_list` (**ours**, see §5.1) |
 | Payments above Y ADA also need the owner's signature | `cosign_above` (**ours**, see §5.2) |
 | The transaction fee is capped | `fee_cap` (contracts-library) |
+| Freeze the agent: no payment without the owner's signature, until thawed | Settings propose and apply (contracts-library): the config names the owner instead of the operator |
 | Emergency stop: the owner takes everything back at once | smart wallet `Close` (contracts-library) |
 
 ## 2. Actors
@@ -49,6 +50,7 @@ All from contracts-library v0.2.0 (`@contracts-library/meshjs`, `contracts-libra
 | Pay | operator (plus owner above the co-sign threshold) | `walletSpendParts` with every spender script invoked, the shelved ones by reference |
 | Change rules | owner | `walletUpdatePermissionsParts` |
 | Add or remove an operator | owner | settings propose and apply |
+| Freeze or thaw the agent | owner | settings `proposeParts` (config `members: [owner]` to freeze, `[operator]` to thaw; freezing also spends the revocation anchor) and `applyParts` once the proposal's validity window has closed, built as one plan and signed in a row |
 | Emergency close | owner | `walletCloseParts`, the shelved scripts deregistered by reference; then the owner spends the shelf back |
 
 The shelf exists because of size: with all four spender scripts inlined, the
@@ -236,6 +238,7 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | Operator spends two accounts with mandates to the same payee in one transaction, paying one output for both | Rejected by `cosign_above`: no other script inputs with a mandate |
 | A site asks the owner to `signData` a mandate disguised as something else | The text starts with `Huar mandate v1` and says what it allows; without it the signature is not a mandate |
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
+| Operator pays while the owner has frozen it | Rejected by the smart wallet's M-of-N check: the config names only the owner. Between the proposal and its application (about a minute) the operator is still a member, but the proposal already spent the anchor, so no mandate holds and the other rules still bound it |
 | Operator keeps using a mandate the owner revoked | Rejected by `cosign_above`: the anchor it names is spent, so the payment cannot read it |
 | A page has the owner sign a revocable mandate whose anchor the owner cannot spend | Rejected by `cosign_above`: the anchor must sit at the owner's revocation address |
 
