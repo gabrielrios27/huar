@@ -37,7 +37,9 @@ import type { OwnerWallet } from './wallet'
 export const ADA = 1_000_000n
 export const ACCOUNT_TOKEN_NAME = '4855415241434354' // "HUARACCT"
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000
-export const AGENT_FUEL = 12n * ADA // pays the agent's fees and collateral
+// Pays the agent's fees (about 0.7 ADA a payment) and its collateral, which the
+// builder takes from a lovelace-only UTxO with a collateral return.
+export const AGENT_FUEL = 8n * ADA
 
 const builder = new TxBuilder({ network: NETWORK, provider })
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -99,6 +101,22 @@ export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutM
     }
     await wait(3000)
   }
+}
+
+/**
+ * The library mints the account output with a fixed 1.5 ADA. With four rules
+ * in its datum the ledger asks for about 1.66 ADA, so we raise it.
+ */
+const ACCOUNT_MIN_LOVELACE = 2n * ADA
+
+function withAccountLovelace(parts: PartEntry[], lovelace: bigint): PartEntry[] {
+  return parts.map((p): PartEntry => {
+    if (Array.isArray(p)) return withAccountLovelace(p as PartEntry[], lovelace) as unknown as PartEntry
+    const o = p as unknown as { kind?: string; label?: string; output?: { amount: { coin: bigint } } }
+    if (o.kind !== 'output' || o.label !== 'wallet' || !o.output) return p
+    const coin = o.output.amount.coin < lovelace ? lovelace : o.output.amount.coin
+    return { ...o, output: { ...o.output, amount: { ...o.output.amount, coin } } } as unknown as PartEntry
+  })
 }
 
 // ---------- the scripts of one account ----------
@@ -248,15 +266,18 @@ export async function createAccount(
     if (!seedUtxo) seedUtxo = pickSeed(await provider.fetchAddressUTxOs(owner.address), r.settingsSeed)
     r = { ...r, accountSeed: refOf(seedUtxo) }
     const s = deriveScripts(r, agent.keyHash)
-    const parts = walletMintParts({
-      script: s.account,
-      walletTokenName: ACCOUNT_TOKEN_NAME,
-      seedUtxo,
-      datum: s.datumWith(0, 0),
-      admin: s.owner,
-      registerScripts: s.rules,
-      networkId: NETWORK_ID,
-    })
+    const parts = withAccountLovelace(
+      walletMintParts({
+        script: s.account,
+        walletTokenName: ACCOUNT_TOKEN_NAME,
+        seedUtxo,
+        datum: s.datumWith(0, 0),
+        admin: s.owner,
+        registerScripts: s.rules,
+        networkId: NETWORK_ID,
+      }),
+      ACCOUNT_MIN_LOVELACE,
+    )
     const res = await run(parts, owner.api, (h) => progress('mint', 'confirm', h))
     r = { ...r, steps: { ...r.steps, mint: res.hash } }
     save(r)
@@ -377,6 +398,8 @@ export async function agentPay(
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
     const overCap = w.accSpend > BigInt(r.capLovelace)
+    // The builder could not fund the fee from the agent's own ADA: nothing was evaluated.
+    if (/lovelace are missing/i.test(msg)) return { ok: false, rule: 'fuel' }
     // The evaluator names the script that failed: that is the rule that refused.
     if (msg.includes(s.capHash)) return { ok: false, rule: 'cap', after: w.accSpend }
     if (msg.includes(s.feeHash)) return { ok: false, rule: 'fee', reason: shortError(msg) }

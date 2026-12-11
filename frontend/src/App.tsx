@@ -700,7 +700,7 @@ function Issue({
                         ? t('step.confirm')
                         : st.phase === 'done'
                           ? t('step.done')
-                          : t(`step.${s}.d` as Key)}
+                          : t(`step.${s}.d` as Key, { fuel: fmtAda(AGENT_FUEL, 0) })}
                   </span>
                   {st.hash && <TxLink hash={st.hash} />}
                 </div>
@@ -759,7 +759,9 @@ function Open({
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
   const serial = scripts ? serialOf(scripts.accountHash) : '…'
   const spent = capAfter(capState ?? { period: record.period, accSpend: BigInt(record.accSpend) }, record.periodMs, 0n, now).spentBefore
-  const lowFuel = agentLovelace !== null && agentLovelace < 7n * ADA
+  // The builder reserves an upper bound of the fee (about 2.6 ADA with four rules)
+  // plus change before it evaluates the scripts.
+  const lowFuel = agentLovelace !== null && agentLovelace < 5n * ADA
   const [fuelBusy, setFuelBusy] = useState(false)
   const busy = record.payments.some((p) => p.status === 'signing')
 
@@ -785,7 +787,7 @@ function Open({
           ? 'cosign'
           : 'ok'
   const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
-  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 6n * ADA)
+  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
 
   const [depAmt, setDepAmt] = useState('20')
   const [depBusy, setDepBusy] = useState(false)
@@ -1062,7 +1064,7 @@ function Open({
                 disabled={fuelBusy}
                 onClick={async () => {
                   setFuelBusy(true)
-                  await onFuel(10n * ADA)
+                  await onFuel(5n * ADA)
                   setFuelBusy(false)
                 }}
               >

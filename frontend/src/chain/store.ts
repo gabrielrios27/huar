@@ -1,6 +1,6 @@
 export type Ref = { txHash: string; outputIndex: number }
 
-export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
