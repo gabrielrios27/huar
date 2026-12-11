@@ -1792,3 +1792,143 @@ button.linkish {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Read-only view: the account's facts as a definition list. */
+.auditor-facts {
+  display: grid;
+  gap: 0.6rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  margin: 1.25rem 0 0.75rem;
+}
+.auditor-facts > div {
+  border-top: 1px solid var(--hair);
+  padding-top: 0.45rem;
+  min-width: 0;
+}
+.auditor-facts dt {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.auditor-facts dd {
+  margin: 0.15rem 0 0;
+  overflow-wrap: anywhere;
+}
+.auditor-facts dd.warn {
+  color: var(--refuse);
+  font-weight: 600;
+}
+.auditor-payees {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* The week's spending, under the ledger's title. */
+.week {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0 0.9rem;
+  border-bottom: 1px solid var(--hair);
+}
+.week-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.week-sum {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+.week-plot {
+  position: relative;
+  margin-top: 0.4rem;
+}
+.week-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.week-axis {
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+.week-bar {
+  fill: var(--act);
+  transition: fill 160ms var(--ease);
+}
+.week-bar.is-hover {
+  fill: var(--act-hi);
+}
+.week-plot g:focus-visible {
+  outline: none;
+}
+.week-plot g:focus-visible .week-bar {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.week-day {
+  font-size: 9px;
+  fill: var(--ink);
+  opacity: 0.62;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.week-day.is-today {
+  opacity: 1;
+  font-weight: 700;
+}
+.week-tip {
+  position: absolute;
+  top: -0.25rem;
+  transform: translate(-50%, -100%);
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--r);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+.week-payees {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+}
+.week-payees li {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+}
+.week-payee {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.week-meter {
+  height: 4px;
+  background: var(--hair);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.week-meter i {
+  display: block;
+  height: 100%;
+  background: var(--act);
+  border-radius: 2px;
+}
+.week-amt {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,3 +1,4 @@
+import type React from 'react'
 import { downloadText } from '../chain/export'
 import { fmtAda } from '../chain/huar'
 import { ledgerCsv } from '../chain/ledgerCsv'
@@ -35,6 +36,7 @@ export function Ledger({
   beforeIssue,
   exportName,
   note,
+  chart,
 }: {
   payments: Payment[]
   cap: bigint
@@ -44,6 +46,8 @@ export function Ledger({
   exportName?: string
   /** A line under the title: whose ledger this is, when it is not the open account's. */
   note?: string
+  /** Shown under the title: the week's spending. */
+  chart?: React.ReactNode
 }) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
@@ -71,6 +75,7 @@ export function Ledger({
         </span>
       </header>
       {note && <p className="ledger-note">{note}</p>}
+      {chart}
       {list.length === 0 ? (
         <p className="ledger-empty">{beforeIssue ? t('ledger.empty.issue') : t('ledger.empty')}</p>
       ) : (

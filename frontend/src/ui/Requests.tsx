@@ -22,6 +22,8 @@ export function RequestsInbox({
   disabled,
   onApprove,
   onDecline,
+  canAskNotify,
+  onAllowNotify,
 }: {
   requests: ApprovalRequest[]
   spent: bigint
@@ -35,6 +37,9 @@ export function RequestsInbox({
   disabled: boolean
   onApprove: (q: ApprovalRequest, label: string) => void
   onDecline: (id: string) => void
+  /** The browser can still be asked to allow notifications. */
+  canAskNotify?: boolean
+  onAllowNotify?: () => void
 }) {
   const { t } = useI18n()
   if (requests.length === 0) return null
@@ -43,6 +48,14 @@ export function RequestsInbox({
       <h2 id="requests-title">{t('requests.title', { n: requests.length })}</h2>
       <p className="muted">{t('requests.lede')}</p>
       <p className="hint">{t('requests.declineNote')}</p>
+      {canAskNotify && onAllowNotify && (
+        <p className="hint">
+          {t('notify.offer')}{' '}
+          <button type="button" className="btn ghost small" onClick={onAllowNotify}>
+            {t('notify.allow')}
+          </button>
+        </p>
+      )}
       <ul className="requests-list">
         {requests.map((q) => {
           const known = approved.find((p) => p.address === q.payee)
