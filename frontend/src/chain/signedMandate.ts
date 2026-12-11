@@ -17,6 +17,8 @@ export type SignedMandate = {
   until: number
   /** The account output it names: spending it uses the mandate up. */
   singleUse?: Ref
+  /** The owner's revocation anchor: spending it revokes the mandate (spec §5.2). */
+  revocable?: Ref
   /** COSE_Sign1 pieces, as the owner's wallet returned them. */
   protected: string
   key: string
@@ -24,7 +26,7 @@ export type SignedMandate = {
   signedAt: number
 }
 
-type Terms = Pick<SignedMandate, 'payee' | 'max' | 'until' | 'singleUse'>
+type Terms = Pick<SignedMandate, 'payee' | 'max' | 'until' | 'singleUse' | 'revocable'>
 
 /** The mandate as Plutus data: the fields `cosign_above` reads, in order. */
 export function mandateData(accountHash: string, m: Terms): Data {
@@ -34,6 +36,7 @@ export function mandateData(accountHash: string, m: Terms): Data {
     BigInt(m.max),
     BigInt(m.until),
     m.singleUse ? mConStr0([mConStr0([m.singleUse.txHash, m.singleUse.outputIndex])]) : mConStr1([]),
+    m.revocable ? mConStr0([mConStr0([m.revocable.txHash, m.revocable.outputIndex])]) : mConStr1([]),
   ])
 }
 
@@ -119,8 +122,13 @@ export function readCose(signatureHex: string, keyHex: string): { protected: str
 }
 
 /** The mandate covers this payment, as `cosign_above` will check it (but the signature). */
-export function mandateCovers(m: SignedMandate, p: { payee: string; lovelace: bigint; now: number; accountRef: Ref | null }): boolean {
+export function mandateCovers(
+  m: SignedMandate,
+  p: { payee: string; lovelace: bigint; now: number; accountRef: Ref | null; anchor?: Ref | null },
+): boolean {
   if (m.payee !== p.payee || p.lovelace > BigInt(m.max)) return false
+  // Revoked: its anchor is no longer the owner's live one.
+  if (m.revocable && (!p.anchor || p.anchor.txHash !== m.revocable.txHash || p.anchor.outputIndex !== m.revocable.outputIndex)) return false
   // The transaction's upper bound is set at or before `until`; leave it a few minutes to land.
   if (m.until < p.now + 3 * 60_000) return false
   if (m.singleUse && (!p.accountRef || p.accountRef.txHash !== m.singleUse.txHash || p.accountRef.outputIndex !== m.singleUse.outputIndex))

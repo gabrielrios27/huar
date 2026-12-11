@@ -22,12 +22,17 @@ import {
   type Asset,
   deserializeAddress,
   deserializeDatum,
+  guard,
   MeshWallet,
+  type NativeScript,
   message,
   output,
   type PartEntry,
   type Payer,
+  referenceInput,
   resolveScriptHash,
+  serializeNativeScript,
+  spend,
   TxBuilder,
   type UTxO,
   withdrawal,
@@ -518,6 +523,8 @@ export async function agentPay(
     // A mandate's deadline bounds the transaction too.
     validUntil: mandate ? Math.min(w.until, mandate.until) : w.until,
   })
+  // A revocable mandate holds while the owner's anchor is unspent: the payment reads it.
+  if (mandate?.revocable) parts.push(referenceInput({ utxo: mandate.revocable }))
   if (mandate && s.cosign) {
     // The library invokes every rule with its default redeemer; cosign_above
     // gets the mandate instead.
@@ -584,6 +591,53 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
   return (await run(parts, owner.api, onSigned)).hash
 }
 
+// ---------- revocation anchor (spec §5.2) ----------
+
+/** The native script "signed by the owner": its address holds the owner's revocation anchor. */
+const revocationScript = (ownerKeyHash: string): NativeScript => ({ type: 'sig', keyHash: ownerKeyHash })
+
+/**
+ * The owner's revocation address. The owner's wallet does not count it as its
+ * own, so it never spends the anchor by accident; only the owner's key can.
+ */
+export const revocationAddress = (ownerKeyHash: string): string =>
+  serializeNativeScript(revocationScript(ownerKeyHash), undefined, NETWORK_ID).address
+
+export const ANCHOR_LOVELACE = 1_500_000n
+
+/** The owner's live anchor, read from the chain: the oldest output at the revocation address. */
+export async function findAnchor(ownerKeyHash: string): Promise<Ref | null> {
+  const utxos = await provider.fetchAddressUTxOs(revocationAddress(ownerKeyHash))
+  if (utxos.length === 0) return null
+  const first = [...utxos].sort((a, b) => (a.input.txHash + a.input.outputIndex).localeCompare(b.input.txHash + b.input.outputIndex))[0]
+  return refOf(first)
+}
+
+/** The owner parks 1.5 ADA at their revocation address: the anchor revocable mandates name. */
+export async function createAnchor(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<Ref> {
+  await assertSameOwner(owner)
+  const address = revocationAddress(r.ownerKeyHash)
+  const { hash, utxos } = await run([output({ address, value: { lovelace: ANCHOR_LOVELACE } })], owner.api, onSigned)
+  const made = utxos.find((u) => u.output.address === address)
+  if (!made) throw new Error('ANCHOR_NOT_FOUND')
+  await waitForWallet(owner, hash)
+  return refOf(made)
+}
+
+/**
+ * The owner spends their anchor: every mandate that names it stops holding at
+ * once, and the 1.5 ADA comes back to the owner's wallet.
+ */
+export async function revokeMandates(r: AccountRecord, owner: OwnerWallet, anchor: Ref, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
+  const parts = [
+    spend.native({ utxo: anchor, script: revocationScript(r.ownerKeyHash) }),
+    // Named as a required signer too, so the wallet knows its key must sign.
+    guard.pubKey({ keyHash: r.ownerKeyHash }),
+  ]
+  return (await run(parts, owner.api, onSigned)).hash
+}
+
 // ---------- formatting ----------
 
 export { fmtAda, inputAda } from '../ui/amount'
@@ -613,7 +667,7 @@ const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => pars
 export async function signMandate(
   r: AccountRecord,
   owner: OwnerWallet,
-  terms: Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 'until' | 'singleUse'>,
+  terms: Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 'until' | 'singleUse' | 'revocable'>,
 ): Promise<SignedMandate> {
   await assertSameOwner(owner)
   const s = deriveScripts(r, (await agentIdentity(r)).keyHash)

@@ -1462,3 +1462,11 @@ input.memo:focus {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.mandates .revoke {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.5rem 0 0.75rem;
+}

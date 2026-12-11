@@ -13,6 +13,9 @@ const SPANS = [24, 72, 168] as const
 
 export type MandateTerms = Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 'until' | 'singleUse'>
 
+/** Shown in the text before the anchor exists: the wallet first creates it. */
+const ANCHOR_TBD = { txHash: '<anchor>', outputIndex: 0 }
+
 /**
  * The owner signs a mandate ahead of time: the agent may then pay above the
  * co-sign amount, to that payee, up to that much, until then, without the owner
@@ -29,6 +32,8 @@ export function MandatePanel({
   disabled,
   onSign,
   onForget,
+  anchor,
+  onRevoke,
 }: {
   accountHash: string | null
   payees: { address: string; label: string }[]
@@ -40,6 +45,8 @@ export function MandatePanel({
   disabled: boolean
   onSign: (terms: MandateTerms) => Promise<boolean>
   onForget: (signedAt: number) => void
+  anchor: Ref | null
+  onRevoke: () => Promise<boolean>
 }) {
   const { t, lang } = useI18n()
   const [payee, setPayee] = useState(payees[0]?.address ?? '')
@@ -51,8 +58,10 @@ export function MandatePanel({
   // A whole minute: the signed text names the deadline to the minute.
   const until = Math.floor((now + hours * HOUR) / MINUTE) * MINUTE
   const terms = maxL && payee ? { payee, max: maxL.toString(), until, ...(single && accountRef ? { singleUse: accountRef } : {}) } : null
-  const text = terms && accountHash ? mandateText(accountHash, terms) : null
+  const text = terms && accountHash ? mandateText(accountHash, { ...terms, revocable: anchor ?? ANCHOR_TBD }) : null
+  const [revoking, setRevoking] = useState(false)
   const live = mandates.filter((m) => m.until > now)
+  const revocable = live.filter((m) => anchor && m.revocable?.txHash === anchor.txHash && m.revocable.outputIndex === anchor.outputIndex)
   const when = (ms: number) =>
     new Date(ms).toLocaleString(lang === 'es' ? 'es-AR' : 'en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -77,6 +86,23 @@ export function MandatePanel({
             </li>
           ))}
         </ul>
+      )}
+      {revocable.length > 0 && (
+        <div className="revoke">
+          <button
+            type="button"
+            className="btn ghost small close-btn"
+            disabled={disabled || revoking}
+            onClick={async () => {
+              setRevoking(true)
+              await onRevoke()
+              setRevoking(false)
+            }}
+          >
+            {revoking ? t('mandate.revoking', { wallet: walletName }) : t('mandate.revoke', { n: revocable.length })}
+          </button>
+          <span className="hint">{t('mandate.revoke.d')}</span>
+        </div>
       )}
       <form
         className="mandate-form"
@@ -123,6 +149,7 @@ export function MandatePanel({
             <p className="label">{t('mandate.text', { wallet: walletName })}</p>
             <pre>{text}</pre>
             <p className="hint">{t('mandate.text.check', { end: payee.slice(-6) })}</p>
+            {!anchor && <p className="hint">{t('mandate.anchor.first', { wallet: walletName })}</p>}
           </div>
         )}
         <button type="submit" className="btn ghost small" disabled={disabled || signing || !text}>

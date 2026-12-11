@@ -251,6 +251,17 @@ pub fn uses_text(single_use: Option<OutputReference>) -> ByteArray {
   }
 }
 
+pub fn revocable_text(revocable: Option<OutputReference>) -> ByteArray {
+  when revocable is {
+    None -> "no, only by closing the account"
+    Some(ref) ->
+      "yes, by spending "
+        |> builtin.append_bytearray(hex(ref.transaction_id))
+        |> builtin.append_bytearray("#")
+        |> builtin.append_bytearray(int_text(ref.output_index))
+  }
+}
+
 /// The whole text. The first line is the domain tag: no other message the
 /// owner signs starts with it.
 pub fn mandate_text(
@@ -259,6 +270,7 @@ pub fn mandate_text(
   max: Int,
   until: Int,
   single_use: Option<OutputReference>,
+  revocable: Option<OutputReference>,
 ) -> ByteArray {
   "Huar mandate v1\nAccount: "
     |> builtin.append_bytearray(account_text(account))
@@ -270,6 +282,8 @@ pub fn mandate_text(
     |> builtin.append_bytearray(date_text(until))
     |> builtin.append_bytearray("\nUses: ")
     |> builtin.append_bytearray(uses_text(single_use))
+    |> builtin.append_bytearray("\nRevocable: ")
+    |> builtin.append_bytearray(revocable_text(revocable))
     |> builtin.append_bytearray(
         "\nYour agent may make these payments without asking you again.",
       )

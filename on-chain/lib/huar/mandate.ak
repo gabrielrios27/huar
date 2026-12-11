@@ -142,6 +142,18 @@ pub type Mandate {
   max: Lovelace,
   until: Int,
   single_use: Option<OutputReference>,
+  /// Some(ref): the mandate holds only while `ref`, an output at the owner's
+  /// revocation address, is unspent. The owner revokes it by spending `ref`.
+  revocable: Option<OutputReference>,
+}
+
+/// The script hash of the native script "signed by `owner`", whose address
+/// holds the owner's revocation anchor. The owner's wallet does not count that
+/// address as its own, so it never spends the anchor by accident; only the
+/// owner's key can. blake2b_224 of 0x00 (native) and the script's CBOR,
+/// `[0, owner]`.
+pub fn revocation_hash(owner: VerificationKeyHash) -> ScriptHash {
+  blake2b_224(builtin.append_bytearray(#"008200581c", owner))
 }
 
 /// `cosign_above`'s redeemer. `OwnerSigns` is constructor 0 with no fields:
@@ -195,6 +207,7 @@ pub fn mandate_message(mandate: Mandate) -> ByteArray {
     mandate.max,
     mandate.until,
     mandate.single_use,
+    mandate.revocable,
   )
 }
 
@@ -216,6 +229,20 @@ pub fn mandate_covers(
     Finite(t) -> t <= mandate.until
     _ -> False
   }
+  // The anchor is read, not spent, and it must sit at the owner's revocation
+  // address: a page cannot name an anchor the owner is unable to spend.
+  let not_revoked = when mandate.revocable is {
+    None -> True
+    Some(ref) ->
+      list.any(
+        self.reference_inputs,
+        fn(i) {
+          i.output_reference == ref && i.output.address.payment_credential == Script(
+            revocation_hash(owner),
+          )
+        },
+      )
+  }
   let single_use_ok = when mandate.single_use is {
     None -> True
     Some(ref) -> list.any(self.inputs, fn(i) { i.output_reference == ref })
@@ -231,6 +258,7 @@ pub fn mandate_covers(
     // The text names the deadline to the minute: only a whole minute is exact.
     mandate.until % 60000 == 0,
     single_use_ok,
+    not_revoked,
     verify_ed25519_signature(
       key,
       sig_structure(protected, mandate_message(mandate)),

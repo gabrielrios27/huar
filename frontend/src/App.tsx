@@ -20,6 +20,9 @@ import {
   readCapState,
   rulesMatchChain,
   signMandate,
+  createAnchor,
+  findAnchor,
+  revokeMandates,
   strandedAt,
   sweepAgent,
   topUpAgent,
@@ -172,6 +175,8 @@ export default function App() {
   const [accountLovelace, setAccountLovelace] = useState<bigint | null>(null)
   // The account's current output: a single-use mandate names it.
   const [accountRef, setAccountRef] = useState<Ref | null>(null)
+  // The owner's revocation anchor on chain: revocable mandates name it.
+  const [anchor, setAnchor] = useState<Ref | null>(null)
   const [agentLovelace, setAgentLovelace] = useState<bigint | null>(null)
   const [ownerLovelace, setOwnerLovelace] = useState<bigint | null>(null)
   const [agentAddress, setAgentAddress] = useState<string>('')
@@ -270,6 +275,7 @@ export default function App() {
         const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
+        setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
         // Payments the agent made outside this browser, or before the account
@@ -516,8 +522,30 @@ export default function App() {
     if (!record || !owner) return false
     setError(null)
     try {
-      const m = await signMandate(record, owner, terms)
+      // Every mandate is revocable: the first one parks the owner's anchor.
+      let a = anchor ?? (await findAnchor(record.ownerKeyHash).catch(() => null))
+      if (!a) {
+        a = await createAnchor(record, owner, () => undefined)
+        setAnchor(a)
+      }
+      const m = await signMandate(record, owner, { ...terms, revocable: a })
       persist({ ...record, mandates: [...(record.mandates ?? []), m] })
+      return true
+    } catch (e) {
+      setError(friendly(e, t))
+      return false
+    }
+  }
+
+  /** The owner spends their anchor: every mandate that names it stops holding. */
+  async function revokeNow(): Promise<boolean> {
+    if (!record || !owner || !anchor) return false
+    setError(null)
+    try {
+      await revokeMandates(record, owner, anchor, () => undefined)
+      const same = (m: SignedMandate) => m.revocable?.txHash === anchor.txHash && m.revocable.outputIndex === anchor.outputIndex
+      persist({ ...record, mandates: (record.mandates ?? []).filter((m) => !same(m)) })
+      setAnchor(null)
       return true
     } catch (e) {
       setError(friendly(e, t))
@@ -657,6 +685,8 @@ export default function App() {
             accountRef={accountRef}
             onSignMandate={signMandateNow}
             onForgetMandate={forgetMandate}
+            anchor={anchor}
+            onRevoke={revokeNow}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -1013,6 +1043,8 @@ function Open({
   accountRef,
   onSignMandate,
   onForgetMandate,
+  anchor,
+  onRevoke,
 }: {
   record: AccountRecord
   now: number
@@ -1036,6 +1068,8 @@ function Open({
   accountRef: Ref | null
   onSignMandate: (terms: MandateTerms) => Promise<boolean>
   onForgetMandate: (signedAt: number) => void
+  anchor: Ref | null
+  onRevoke: () => Promise<boolean>
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -1117,7 +1151,7 @@ function Open({
   // A mandate the owner signed that covers this payment: the agent pays alone.
   const cover =
     cosignAt !== null && amountL && amountL > cosignAt
-      ? (record.mandates ?? []).find((m) => mandateCovers(m, { payee, lovelace: amountL, now, accountRef }))
+      ? (record.mandates ?? []).find((m) => mandateCovers(m, { payee, lovelace: amountL, now, accountRef, anchor }))
       : undefined
   const [wordsBad, setWordsBad] = useState(false)
   const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !noFuel
@@ -1213,6 +1247,8 @@ function Open({
                       disabled={accountBusy}
                       onSign={onSignMandate}
                       onForget={onForgetMandate}
+                      anchor={anchor}
+                      onRevoke={onRevoke}
                     />
                   </dd>
                 </div>
