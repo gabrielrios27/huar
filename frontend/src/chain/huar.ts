@@ -551,14 +551,7 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
 
 // ---------- formatting ----------
 
-export function fmtAda(lovelace: bigint, digits = 2): string {
-  const neg = lovelace < 0n
-  const v = neg ? -lovelace : lovelace
-  const whole = v / ADA
-  const frac = (v % ADA).toString().padStart(6, '0').slice(0, digits)
-  const w = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  return `${neg ? '−' : ''}${w}${digits ? '.' + frac : ''}`
-}
+export { fmtAda, inputAda } from '../ui/amount'
 
 export function newPayment(r: AccountRecord, serialBase: string, payee: string, payeeLabel: string, lovelace: bigint): Payment {
   const n = r.payments.length + 1

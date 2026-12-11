@@ -14,6 +14,7 @@ import {
   deriveScripts,
   findAccountUtxo,
   fmtAda,
+  inputAda,
   lovelaceOf,
   readCapState,
   rulesMatchChain,
@@ -76,6 +77,9 @@ function untilReset(now: number) {
 }
 
 type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
+
+/** When this page was opened: payments still signing from before were sent by an earlier visit. */
+const PAGE_OPENED = Date.now()
 
 /** How long a sent payment may take to show on chain before it counts as lost. */
 const SETTLE_MS = 15 * 60_000
@@ -634,14 +638,14 @@ function Issue({
   const started = !!record && (record.status === 'creating' || !!record.steps.launch)
   const nextIdx = STEPS.findIndex((s) => steps[s].phase !== 'done')
   const next = nextIdx === -1 ? 3 : nextIdx + 1
-  const [cap, setCap] = useState(record ? fmtAda(BigInt(record.capLovelace), 0) : '20')
-  const [dep, setDep] = useState(record ? fmtAda(BigInt(record.depositLovelace), 0).replace(/,/g, '') : '60')
-  const [fee, setFee] = useState(record ? fmtAda(BigInt(record.maxFeeLovelace), 0) : '3')
+  const [cap, setCap] = useState(record ? inputAda(BigInt(record.capLovelace)) : '20')
+  const [dep, setDep] = useState(record ? inputAda(BigInt(record.depositLovelace)) : '60')
+  const [fee, setFee] = useState(record ? inputAda(BigInt(record.maxFeeLovelace)) : '3')
   const capL = toLovelace(cap)
   const depL = toLovelace(dep)
   const feeL = toLovelace(fee)
   const ours = hasMandateScripts()
-  const [cos, setCos] = useState(record?.cosignLovelace ? fmtAda(BigInt(record.cosignLovelace), 0) : '10')
+  const [cos, setCos] = useState(record?.cosignLovelace ? inputAda(BigInt(record.cosignLovelace)) : '10')
   const cosL = toLovelace(cos)
   const [extra, setExtra] = useState<{ address: string; label: string }[]>(record?.approved?.filter((p) => p.address !== supplier) ?? [])
   const [draft, setDraft] = useState('')
@@ -885,7 +889,10 @@ function Open({
   // plus change before it evaluates the scripts.
   const lowFuel = agentLovelace !== null && agentLovelace < 5n * ADA
   const [fuelBusy, setFuelBusy] = useState(false)
-  const busy = record.payments.some((p) => p.status === 'signing')
+  // A payment this page is sending. One left pending by an earlier visit is
+  // settled from the chain on its own and blocks nothing: above all not the
+  // emergency close.
+  const busy = record.payments.some((p) => p.status === 'signing' && p.at >= PAGE_OPENED)
 
   const [amount, setAmount] = useState('5')
   const [payeeMode, setPayeeMode] = useState<'supplier' | 'custom'>('supplier')
@@ -1182,16 +1189,16 @@ function Open({
                 5 ADA
               </button>
               {cosignAt !== null && cosignAt + ADA <= left && (
-                <button type="button" onClick={() => setAmount(fmtAda(cosignAt + ADA).replace(/,/g, ''))}>
+                <button type="button" onClick={() => setAmount(inputAda(cosignAt + ADA))}>
                   {t('console.big')}
                 </button>
               )}
               {cap > spent && (
-                <button type="button" onClick={() => setAmount(fmtAda(cap - spent).replace(/,/g, ''))}>
+                <button type="button" onClick={() => setAmount(inputAda(cap - spent))}>
                   {t('console.rest')}
                 </button>
               )}
-              <button type="button" className="over" onClick={() => setAmount(fmtAda(cap - spent + 2n * ADA).replace(/,/g, ''))}>
+              <button type="button" className="over" onClick={() => setAmount(inputAda(cap - spent + 2n * ADA))}>
                 {t('console.over')}
               </button>
             </div>
