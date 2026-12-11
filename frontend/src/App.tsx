@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   ADA,
+  ACCOUNT_TOKEN_NAME,
   agentIdentity,
   agentOf,
   agentPay,
@@ -33,6 +34,7 @@ import {
 import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
+import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
 import { archiveRecord, type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
@@ -203,6 +205,7 @@ export default function App() {
   }, [])
 
   const sweeping = useRef(false)
+  const seenTxs = useRef(new Set<string>())
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -228,6 +231,21 @@ export default function App() {
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
+        // Payments the agent made outside this browser, or before the account
+        // was restored here, are read back from the chain into the ledger.
+        const sup = (await agentOf(supplierWords()).then((x) => x.address, () => ''))
+        const found = await chainTxs(sc.accountAddress, seenTxs.current)
+          .then((txs) => paymentsFromChain(txs, { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: [...(r.approved ?? []), { address: sup, label: 'console.supplier' }] }))
+          .catch(() => [])
+        if (found.length)
+          setRecord((cur) => {
+            if (!cur || cur.ownerKeyHash !== r.ownerKeyHash || cur.accountSeed?.txHash !== r.accountSeed?.txHash) return cur
+            const merged = mergePayments(cur.payments, found, serialOf(sc.accountHash), () => crypto.randomUUID())
+            if (!merged) return cur
+            const next = { ...cur, payments: merged }
+            saveRecord(next)
+            return next
+          })
         const st = u ? readCapState(u, sc.capHash) : null
         if (st) setCapState(st)
       }

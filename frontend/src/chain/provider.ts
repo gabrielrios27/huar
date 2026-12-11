@@ -25,3 +25,4 @@ export const provider: ChainProvider = blockfrostKey ? new BlockfrostProvider(bl
 
 export const txUrl = (hash: string) => `${EXPLORER}/tx/${hash}`
 export const addressUrl = (addr: string) => `${EXPLORER}/address/${addr}`
+
