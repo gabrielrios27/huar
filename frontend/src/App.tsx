@@ -159,6 +159,7 @@ export default function App() {
     setRecord(r)
   }, [])
 
+  const sweeping = useRef(false)
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -166,7 +167,18 @@ export default function App() {
       const agent = await agentOf(r.agentWords)
       setAgentAddress(agent.address)
       setAgentKey(agent.keyHash)
-      setAgentLovelace(await balanceAt(agent.address))
+      const fuel = await balanceAt(agent.address)
+      setAgentLovelace(fuel)
+      // A closed account's agent returns its leftover fee ADA to the owner. Retried
+      // here so it still happens if the tab was closed right after the close.
+      if (r.status === 'closed' && o && fuel >= 2n * ADA && !sweeping.current) {
+        sweeping.current = true
+        sweepAgent(r, o.address)
+          .catch(() => null)
+          .finally(() => {
+            sweeping.current = false
+          })
+      }
       if (r.status === 'open' && r.settingsSeed && r.accountSeed) {
         const sc = deriveScripts(r, agent.keyHash)
         const u = await findAccountUtxo(sc)
@@ -307,8 +319,7 @@ export default function App() {
       persist({ ...record, status: 'closed', steps: { ...record.steps, close: hash } })
       setAccountLovelace(0n)
       // The agent's key is useless now: it returns its leftover fee ADA to the owner.
-      await sweepAgent(record, owner.address).catch(() => null)
-      await refresh(null, owner)
+      await refresh({ ...record, status: 'closed' }, owner)
     } catch (e) {
       setError(friendly(e, t))
     }
