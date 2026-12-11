@@ -10,7 +10,21 @@ export type ChainTxo = {
   value: string
   asset_list?: { policy_id: string; asset_name: string }[] | null
 }
-export type ChainTx = { tx_hash: string; tx_timestamp: number; inputs: ChainTxo[]; outputs: ChainTxo[] }
+export type ChainTx = {
+  tx_hash: string
+  tx_timestamp: number
+  inputs: ChainTxo[]
+  outputs: ChainTxo[]
+  metadata?: Record<string, unknown> | null
+}
+
+/** A CIP-20 message (label 674): its lines put back together, or undefined. */
+export function memoOf(tx: ChainTx): string | undefined {
+  const msg = (tx.metadata?.['674'] as { msg?: unknown } | undefined)?.msg
+  if (!Array.isArray(msg) || !msg.every((l) => typeof l === 'string')) return undefined
+  const text = msg.join('')
+  return text ? text.slice(0, 500) : undefined
+}
 
 type Account = {
   address: string
@@ -49,6 +63,7 @@ export function paymentsFromChain(txs: ChainTx[], a: Account): Omit<Payment, 'id
       at: tx.tx_timestamp * 1000,
       status: 'paid',
       txHash: tx.tx_hash,
+      ...(memoOf(tx) ? { memo: memoOf(tx) } : {}),
     })
   }
   return found
@@ -79,7 +94,7 @@ export async function chainTxs(address: string, seen: Set<string>, limit = 40): 
   const txs = await koiosPost<ChainTx[]>('tx_info', {
     _tx_hashes: hashes,
     _inputs: true,
-    _metadata: false,
+    _metadata: true,
     _assets: true,
     _withdrawals: false,
     _certs: false,

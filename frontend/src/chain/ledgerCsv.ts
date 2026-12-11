@@ -3,7 +3,7 @@
 
 import type { Payment } from './store'
 
-const COLUMNS = ['serial', 'time_utc', 'amount_ada', 'status', 'rule', 'payee', 'payee_address', 'cosigned', 'tx_hash', 'explorer', 'detail'] as const
+const COLUMNS = ['serial', 'time_utc', 'amount_ada', 'status', 'rule', 'payee', 'payee_address', 'cosigned', 'tx_hash', 'explorer', 'detail', 'memo'] as const
 
 /**
  * One CSV cell. Quoted when it holds a comma, a quote or a line break, and
@@ -34,6 +34,7 @@ export function ledgerCsv(payments: Payment[], explorer: (hash: string) => strin
       p.txHash ?? '',
       p.txHash ? explorer(p.txHash) : '',
       p.reason && p.reason !== 'INTERRUPTED' ? p.reason : p.reason === 'INTERRUPTED' ? 'interrupted before it was sent' : '',
+      p.memo ?? '',
     ]
       .map(cell)
       .join(','),

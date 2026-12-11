@@ -1317,3 +1317,26 @@
   margin-top: 0.1rem;
   color: var(--ink-2);
 }
+
+/* ---------- payment memo (CIP-20) ---------- */
+input.memo {
+  inline-size: 100%;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font-size: 0.9375rem;
+}
+
+input.memo:focus {
+  outline: none;
+  border-color: var(--act);
+  box-shadow: 0 0 0 3px var(--act-tint);
+}
+
+.memo-line {
+  margin: 0.2rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}

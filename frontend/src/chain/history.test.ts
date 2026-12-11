@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergePayments, paymentsFromChain, type ChainTx } from './history'
+import { memoOf, mergePayments, paymentsFromChain, type ChainTx } from './history'
 import real from './history.fixture.json'
 import type { Payment } from './store'
 
@@ -16,6 +16,13 @@ describe('payments read from the chain', () => {
     const [p, ...rest] = paymentsFromChain([pay], account)
     expect(rest).toHaveLength(0)
     expect(p).toMatchObject({ lovelace: '5000000', payee: SUPPLIER, payeeLabel: 'Supplier', status: 'paid', txHash: pay.tx_hash, at: pay.tx_timestamp * 1000 })
+  })
+
+  it('reads a CIP-20 memo back, its lines joined', () => {
+    const withMemo: ChainTx = { ...pay, metadata: { '674': { msg: ['Factura 4127, hosting ', 'de octubre'] } } }
+    expect(paymentsFromChain([withMemo], account)[0].memo).toBe('Factura 4127, hosting de octubre')
+    expect(memoOf(pay)).toBeUndefined()
+    expect(memoOf({ ...pay, metadata: { '674': { msg: [1, 2] } } })).toBeUndefined()
   })
 
   it('skips a deposit: the account grows', () => {

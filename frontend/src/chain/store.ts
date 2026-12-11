@@ -21,6 +21,8 @@ export type Payment = {
   txHash?: string
   /** The owner co-signed it. */
   cosigned?: boolean
+  /** A concept or invoice number, sent on chain with the payment (CIP-20). */
+  memo?: string
 }
 
 export type AccountRecord = {

@@ -63,6 +63,9 @@ function isPreprodAddress(a: string): boolean {
   }
 }
 
+/** A payment's memo: one CIP-20 message, a few metadata lines long at most. */
+const MEMO_MAX = 120
+
 function supplierWords(): string[] {
   const raw = localStorage.getItem(SUPPLIER_KEY)
   if (raw) return JSON.parse(raw) as string[]
@@ -346,19 +349,19 @@ export default function App() {
     }
   }
 
-  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean) {
+  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, memo: string) {
     if (!record || (cosign && !owner)) return
     setSending(true)
     try {
-      await payNow(payee, payeeLabel, amount, cosign, record)
+      await payNow(payee, payeeLabel, amount, cosign, record, memo.trim())
     } finally {
       setSending(false)
     }
   }
 
-  async function payNow(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, record: AccountRecord) {
+  async function payNow(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, record: AccountRecord, memo: string) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
-    const p = newPayment(record, serialBase, payee, payeeLabel, amount)
+    const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
     let r: AccountRecord = { ...record, payments: [...record.payments, p] }
     persist(r)
     const update = (patch: Partial<Payment>) => {
@@ -366,7 +369,7 @@ export default function App() {
       persist(r)
     }
     try {
-      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined)
+      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined)
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
@@ -955,7 +958,7 @@ function Open({
   flash: number
   sending: boolean
   ownerName: string
-  onPay: (payee: string, label: string, amount: bigint, cosign: boolean) => Promise<void>
+  onPay: (payee: string, label: string, amount: bigint, cosign: boolean, memo: string) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
   onFuel: (amount: bigint) => Promise<void>
   ownerLovelace: bigint | null
@@ -1027,6 +1030,7 @@ function Open({
   // one of them can be in flight, or the second spends an output that is gone.
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
+  const [memo, setMemo] = useState('')
   const [wordsBad, setWordsBad] = useState(false)
   const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !noFuel
   const noteRef = useRef<HTMLElement>(null)
@@ -1309,6 +1313,23 @@ function Open({
               </button>
             </div>
           </div>
+          <div className="field">
+            <label htmlFor="memo">{t('console.memo')}</label>
+            <input
+              id="memo"
+              className="memo"
+              value={memo}
+              maxLength={MEMO_MAX}
+              autoComplete="off"
+              placeholder={t('console.memo.ph')}
+              disabled={busy}
+              aria-describedby="memo-d"
+              onChange={(e) => setMemo(e.target.value)}
+            />
+            <span className="hint" id="memo-d">
+              {t('console.memo.d')}
+            </span>
+          </div>
           <div className="verdict" data-over={verdict === 'over' || verdict === 'payee' || undefined} data-owner={verdict === 'cosign' || undefined} aria-live="polite">
             {verdict === 'nokey' && (
               <>
@@ -1350,10 +1371,10 @@ function Open({
           <div className="console-actions">
             {verdict === 'cosign' ? (
               <>
-                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true)}>
+                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
                   <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
                 </button>
-                <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false)}>
+                <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo)}>
                   {t('console.withoutMe')}
                 </button>
               </>
@@ -1362,7 +1383,7 @@ function Open({
                 type="button"
                 className={`btn ${verdict === 'over' || verdict === 'payee' ? 'danger' : ''}`}
                 disabled={!canSend}
-                onClick={() => amountL && onPay(payee, payLabel, amountL, false)}
+                onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo)}
               >
                 {busy ? t('console.sending') : t('console.send')}
                 {!busy && <IconArrow />}
