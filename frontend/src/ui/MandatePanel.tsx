@@ -54,6 +54,8 @@ export function MandatePanel({
   const [hours, setHours] = useState<number>(72)
   const [single, setSingle] = useState(false)
   const [signing, setSigning] = useState(false)
+  // Just signed: the form steps aside and says so, until the owner wants another.
+  const [signed, setSigned] = useState(false)
   const maxL = toLovelace(max)
   // A whole minute: the signed text names the deadline to the minute.
   const until = Math.floor((now + hours * HOUR) / MINUTE) * MINUTE
@@ -113,8 +115,12 @@ export function MandatePanel({
           const label = payees.find((p) => p.address === payee)?.label ?? 'console.custom'
           const ok = await onSign({ ...terms, payeeLabel: label })
           setSigning(false)
-          if (ok) setSingle(false)
+          if (ok) {
+            setSingle(false)
+            setSigned(true)
+          }
         }}
+        hidden={signed}
       >
         <label className="field">
           <span className="label">{t('mandate.payee')}</span>
@@ -144,18 +150,41 @@ export function MandatePanel({
           <input type="checkbox" checked={single} onChange={(e) => setSingle(e.target.checked)} disabled={signing || !accountRef} />
           <span>{t('mandate.single')}</span>
         </label>
-        {text && (
-          <div className="mandate-text">
-            <p className="label">{t('mandate.text', { wallet: walletName })}</p>
-            <pre>{text}</pre>
-            <p className="hint">{t('mandate.text.check', { end: payee.slice(-6) })}</p>
-            {!anchor && <p className="hint">{t('mandate.anchor.first', { wallet: walletName })}</p>}
+        {terms && text && (
+          <div className="mandate-plain">
+            <p>
+              {t('mandate.plain', {
+                payee: labelOf(payees.find((p) => p.address === payee)?.label ?? 'console.custom'),
+                max: fmtAda(BigInt(terms.max)),
+                until: when(terms.until),
+              })}
+            </p>
+            <p className="label">{t('mandate.asks', { wallet: walletName })}</p>
+            <ol className="mandate-asks">
+              {!anchor && <li>{t('mandate.ask.anchor')}</li>}
+              <li>{t('mandate.ask.sign', { wallet: walletName })}</li>
+            </ol>
+            <details className="mandate-text">
+              <summary>{t('mandate.text', { wallet: walletName })}</summary>
+              <pre>{text}</pre>
+              <p className="hint">{t('mandate.text.check', { end: payee.slice(-6) })}</p>
+            </details>
           </div>
         )}
         <button type="submit" className="btn ghost small" disabled={disabled || signing || !text}>
           {signing ? t('mandate.signing', { wallet: walletName }) : t('mandate.sign', { wallet: walletName })}
         </button>
       </form>
+      {signed && (
+        <div className="mandate-done" role="status">
+          <p>
+            <b>✓ {t('mandate.done')}</b> {t('mandate.done.d')}
+          </p>
+          <button type="button" className="linkish linkbtn" onClick={() => setSigned(false)}>
+            {t('mandate.another')}
+          </button>
+        </div>
+      )}
     </details>
   )
 }

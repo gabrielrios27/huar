@@ -42,23 +42,25 @@ import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
 import { stoppersOf } from './chain/rules'
 import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
+import { task } from './chain/activity'
+import { ActivityDock } from './ui/ActivityDock'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
 import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
-import { Ledger } from './ui/Ledger'
+import { Ledger, RULE } from './ui/Ledger'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
-import { AdaInput, AddrLink, Copy, Frame, Microprint, short, TxLink } from './ui/parts'
+import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
 import { Rosette } from './ui/Rosette'
 import './app.css'
 
-type Step = 'launch' | 'mint' | 'deposit'
+type Step = 'launch' | 'shelf' | 'mint'
 type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
 
-const STEPS: Step[] = ['launch', 'mint', 'deposit']
+const STEPS: Step[] = ['launch', 'shelf', 'mint']
 
 const SUPPLIER_KEY = 'huar:v1:supplier'
 // The demo attacker: a throwaway key made in this browser, whose words nobody
@@ -134,7 +136,10 @@ const CODES: Record<string, Key> = {
   NO_RULEBOOK: 'err.noRulebook',
   ACCOUNT_NOT_YET: 'err.accountNotYet',
   ACCOUNT_GONE: 'err.accountGone',
+  PROVIDER_LIMIT: 'err.providerLimit',
+  PROVIDER_DOWN: 'err.providerDown',
   NO_FUNDS: 'err.noFunds',
+  WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
   WALLET_SWITCHED: 'err.walletSwitched',
   MANDATE_OTHER_PAYLOAD: 'err.mandateOtherPayload',
@@ -157,8 +162,9 @@ function friendly(e: unknown, t: T): string {
 
 const stepsOf = (r: AccountRecord | null): Record<Step, StepState> => ({
   launch: { phase: r?.steps.launch ? 'done' : 'idle', hash: r?.steps.launch },
-  mint: { phase: r?.steps.mint ? 'done' : 'idle', hash: r?.steps.mint },
-  deposit: { phase: r?.steps.deposit ? 'done' : 'idle', hash: r?.steps.deposit },
+  shelf: { phase: r?.steps.shelf !== undefined || r?.steps.mint ? 'done' : 'idle', hash: r?.steps.shelf || undefined },
+  // The account, with its first deposit (a deposit of its own only for accounts issued before it rode in the mint).
+  mint: { phase: r?.steps.mint && r?.steps.deposit ? 'done' : 'idle', hash: r?.steps.deposit ?? r?.steps.mint },
 })
 
 export default function App() {
@@ -215,7 +221,7 @@ export default function App() {
         .then((b) => live && setTip(Number((b as { height?: number }).height ?? 0) || null))
         .catch(() => undefined)
     read()
-    const tm = setInterval(read, 20_000)
+    const tm = setInterval(() => document.hidden || read(), 60_000)
     const c = setInterval(() => setNow(Date.now()), 15_000)
     return () => {
       live = false
@@ -304,7 +310,7 @@ export default function App() {
   useEffect(() => {
     if (!owner) return
     refresh(record, owner)
-    const tm = setInterval(() => refresh(record, owner), 25_000)
+    const tm = setInterval(() => document.hidden || refresh(record, owner), 25_000)
     return () => clearInterval(tm)
   }, [owner, record, refresh])
 
@@ -364,8 +370,13 @@ export default function App() {
           }
     persist(r)
     try {
-      r = await createAccount(r, owner, persist, (step, phase, hash) =>
-        setSteps((s) => ({ ...s, [step]: { phase, hash: hash ?? s[step].hash } })),
+      const fresh = r
+      r = await task('task.issue', resumable ? null : 3, () =>
+        createAccount(fresh, owner, persist, (raw, phase, hash) => {
+          // A separate deposit (an older account resumed) shows as part of the account step.
+          const step: Step = raw === 'deposit' ? 'mint' : raw
+          setSteps((s) => ({ ...s, [step]: { phase, hash: hash ?? s[step].hash } }))
+        }),
       )
       persist(r)
       setFlash((f) => f + 1)
@@ -410,7 +421,9 @@ export default function App() {
       persist(r)
     }
     try {
-      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate)
+      const out = await task(cosign ? 'task.payCosign' : mandate ? 'task.payMandate' : 'task.pay', cosign ? 1 : 0, () =>
+        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate),
+      )
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
@@ -437,7 +450,7 @@ export default function App() {
     if (!record || !owner) return
     setError(null)
     try {
-      await deposit(record, owner, amount, () => undefined)
+      await task('task.deposit', 1, () => deposit(record, owner, amount, () => undefined))
       setFlash((f) => f + 1)
       await refresh(record, owner)
     } catch (e) {
@@ -449,7 +462,8 @@ export default function App() {
     if (!record || !owner) return
     setError(null)
     try {
-      const hash = await closeAccount(record, owner, () => undefined)
+      const shelved = !!record.approved?.length || !!record.cosignLovelace
+      const hash = await task('task.close', shelved ? 2 : 1, () => closeAccount(record, owner, () => undefined))
       persist({ ...record, status: 'closed', steps: { ...record.steps, close: hash } })
       setAccountLovelace(0n)
       // The agent's key is useless now: it returns its leftover fee ADA to the owner.
@@ -463,7 +477,7 @@ export default function App() {
     if (!record || !owner) return
     setError(null)
     try {
-      await topUpAgent(record, owner, amount, () => undefined)
+      await task('task.fuel', 1, () => topUpAgent(record, owner, amount, () => undefined))
       await refresh(record, owner)
     } catch (e) {
       setError(friendly(e, t))
@@ -523,12 +537,15 @@ export default function App() {
     setError(null)
     try {
       // Every mandate is revocable: the first one parks the owner's anchor.
-      let a = anchor ?? (await findAnchor(record.ownerKeyHash).catch(() => null))
-      if (!a) {
-        a = await createAnchor(record, owner, () => undefined)
-        setAnchor(a)
-      }
-      const m = await signMandate(record, owner, { ...terms, revocable: a })
+      const known = anchor ?? (await findAnchor(record.ownerKeyHash).catch(() => null))
+      const m = await task('task.mandate', known ? 1 : 2, async () => {
+        let a = known
+        if (!a) {
+          a = await createAnchor(record, owner, () => undefined)
+          setAnchor(a)
+        }
+        return signMandate(record, owner, { ...terms, revocable: a })
+      })
       persist({ ...record, mandates: [...(record.mandates ?? []), m] })
       return true
     } catch (e) {
@@ -542,7 +559,7 @@ export default function App() {
     if (!record || !owner || !anchor) return false
     setError(null)
     try {
-      await revokeMandates(record, owner, anchor, () => undefined)
+      await task('task.revoke', 1, () => revokeMandates(record, owner, anchor, () => undefined))
       const same = (m: SignedMandate) => m.revocable?.txHash === anchor.txHash && m.revocable.outputIndex === anchor.outputIndex
       persist({ ...record, mandates: (record.mandates ?? []).filter((m) => !same(m)) })
       setAnchor(null)
@@ -691,6 +708,7 @@ export default function App() {
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
       </main>
+      <ActivityDock wallet={owner?.name ?? 'Lace'} />
 
       <footer className="foot">
         <span>{t('foot.built')}</span>
@@ -1188,7 +1206,7 @@ function Open({
               <span className="of">{t('open.weekShort', { cap: fmtAda(cap) })}</span>
             </Rosette>
             {amountL && amountL > 0n ? (
-              <p className={`resets preview-cap ${over ? 'is-over' : ''}`}>{t('open.previewCap', { x: fmtAda(amountL) })}</p>
+              <p className={`resets preview-cap ${over ? 'is-over' : ''}`}>{t('open.previewCap', { after: fmtAda(spent + amountL), cap: fmtAda(cap) })}</p>
             ) : (
               <p className="resets muted">{t('open.resets', { t: untilReset(now) })}</p>
             )}
@@ -1205,7 +1223,6 @@ function Open({
               {t('open.left', { x: fmtAda(left) })}
               <span className="muted block">{t('open.resets', { t: untilReset(now) })}</span>
             </p>
-            <Microprint />
             <p className="role-tag is-owner">
               <IconShield /> {t('open.rulesBy')}
             </p>
@@ -1561,6 +1578,7 @@ function Open({
             )}
             {lowFuel && !ownerCanSend(5n * ADA) && <span className="hint warn">{t('open.walletShort', { x: fmtAda(ownerLovelace ?? 0n) })}</span>}
           </div>
+          <LastResult payments={record.payments} labelOf={labelOf} />
           <AttackDemo
             attacker={attacker}
             amount={attackAmount}
@@ -1573,6 +1591,60 @@ function Open({
 
       <Ledger payments={record.payments} cap={cap} exportName={`huar-${serial}-ledger`} />
     </>
+  )
+}
+
+/**
+ * The outcome of the payment just sent, where it was sent from: paid, refused
+ * by a rule on chain, or never sent. The ledger keeps the full stub.
+ */
+function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: string) => string }) {
+  const { t } = useI18n()
+  const [since] = useState(() => Date.now())
+  const last = payments[payments.length - 1]
+  if (!last || last.at < since || last.status === 'signing') return null
+  const state = last.status === 'refused' && last.rule === 'notsent' ? 'notsent' : last.status
+  const see = () => {
+    const el = document.querySelector<HTMLElement>(`[data-pay="${last.id}"]`)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    el.classList.remove('is-flash')
+    void el.offsetWidth
+    el.classList.add('is-flash')
+  }
+  return (
+    <div className={`result is-${state}`} role="status" key={last.id}>
+      <span className="result-mark" aria-hidden="true">
+        {state === 'paid' ? '✓' : state === 'refused' ? '✕' : '–'}
+      </span>
+      {state === 'paid' && (
+        <>
+          <p>
+            <b>{t('result.paid', { x: fmtAda(BigInt(last.lovelace)), to: labelOf(last.payeeLabel) })}</b>
+          </p>
+          <p className="muted">{t('result.paid.d')}</p>
+        </>
+      )}
+      {state === 'refused' && (
+        <>
+          <p>
+            <b>{t('result.refused', { rule: t(RULE[last.rule ?? 'ledger'] ?? 'why.ledger') })}</b>
+          </p>
+          <p className="muted">{t('result.refused.d')}</p>
+        </>
+      )}
+      {state === 'notsent' && (
+        <>
+          <p>
+            <b>{t('result.notsent')}</b>
+          </p>
+          <p className="muted">{t('result.notsent.d', { why: last.reason === 'INTERRUPTED' ? t('why.interrupted') : (last.reason ?? '') })}</p>
+        </>
+      )}
+      <button type="button" className="linkish linkbtn" onClick={see}>
+        {t('result.see')} →
+      </button>
+    </div>
   )
 }
 

@@ -47,7 +47,10 @@ export type AccountRecord = {
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref
-  steps: { launch?: string; mint?: string; deposit?: string; close?: string }
+  /** `shelf`: the transaction that published Huar's rules ('' when they were already there). */
+  steps: { launch?: string; shelf?: string; mint?: string; deposit?: string; close?: string }
+  /** The first deposit rides in the mint (since 11 December 2026): no separate deposit step. */
+  depositInMint?: boolean
   /**
    * A step's transaction, saved the moment it is sent. If the tab closes before
    * it confirms, resuming waits for this one instead of sending a second (a

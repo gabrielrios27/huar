@@ -71,6 +71,11 @@ describe('attributeRefusal', () => {
     expect(attributeRefusal(failed(hashes.payeeHash), old, false).rule).toBe('ledger')
   })
 
+  it('calls a failure before any script ran not sent, not refused', () => {
+    const out = attributeRefusal('withdrawal: the script hash is unknown: pass rewardAddress', hashes, false)
+    expect(out.rule).toBe('notsent')
+  })
+
   it('falls back to the cap only when the payment is over it', () => {
     expect(attributeRefusal('script evaluation failed: unknown', hashes, true).rule).toBe('cap')
     const other = attributeRefusal('script evaluation failed: unknown', hashes, false)

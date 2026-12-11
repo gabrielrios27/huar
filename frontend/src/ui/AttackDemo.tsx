@@ -28,7 +28,9 @@ export function AttackDemo({
   const ready = !!attacker && amount !== null && amount > 0n
   return (
     <details className="attack">
-      <summary>{t('attack.title')}</summary>
+      <summary>
+        <span className="tag">{t('attack.tag')}</span> {t('attack.title')}
+      </summary>
       <p className="hint">{t('attack.d')}</p>
       <blockquote className="injected" aria-label={t('attack.invoice')}>
         <p>{t('attack.invoice.body')}</p>

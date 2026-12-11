@@ -44,12 +44,17 @@ All from contracts-library v0.2.0 (`@contracts-library/meshjs`, `contracts-libra
 
 | Action | Signed by | Library parts |
 |---|---|---|
-| Create account | owner | settings `launchParts` (config with the first operator), then `walletMintParts` with the spender scripts registered |
+| Create account | owner | settings `launchParts` (config with the first operator); then, when the account has `payee_allow_list` or `cosign_above`, one output per script carrying it as a reference script, at the native-script address `all[sig(owner)]` (the shelf); then `walletMintParts` with the first deposit in the account output and the spender scripts registered, the shelved ones read by reference |
 | Deposit | anyone | `walletDepositParts` |
-| Pay | operator (plus owner above the co-sign threshold) | `walletSpendParts` with every spender script invoked |
+| Pay | operator (plus owner above the co-sign threshold) | `walletSpendParts` with every spender script invoked, the shelved ones by reference |
 | Change rules | owner | `walletUpdatePermissionsParts` |
 | Add or remove an operator | owner | settings propose and apply |
-| Emergency close | owner | `walletCloseParts` |
+| Emergency close | owner | `walletCloseParts`, the shelved scripts deregistered by reference; then the owner spends the shelf back |
+
+The shelf exists because of size: with all four spender scripts inlined, the
+mint transaction measured 16,585 bytes, over the ledger's 16,384. The shelf's
+address is not the revocation address (`sig(owner)`, §5.2), so revoking a
+mandate never touches it, and the owner's wallet does not count it as its own.
 
 ## 5. Our validators
 

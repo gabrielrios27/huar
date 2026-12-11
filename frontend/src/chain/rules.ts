@@ -36,7 +36,10 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
-  return { rule: 'ledger', reason: shortError(msg) }
+  // A script refused it, but none we can name: the ledger's rules.
+  if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }
+  // Nothing was evaluated: the app or the network failed, not a rule. Nothing was sent.
+  return { rule: 'notsent', reason: shortError(msg) }
 }
 
 /**

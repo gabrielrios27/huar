@@ -14,21 +14,23 @@ import {
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
-  invokeWithdrawalScript,
   walletSpendParts,
 } from '@contracts-library/meshjs'
 import { blake2b } from '@noble/hashes/blake2b'
 import {
   type Asset,
+  certificate,
   deserializeAddress,
   deserializeDatum,
   guard,
+  mConStr0,
   MeshWallet,
   type NativeScript,
   message,
   output,
   type PartEntry,
   type Payer,
+  type PlutusScript,
   referenceInput,
   resolveScriptHash,
   serializeNativeScript,
@@ -37,6 +39,7 @@ import {
   type UTxO,
   withdrawal,
 } from '@meshsdk/core'
+import { phase, settle } from './activity'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
@@ -88,12 +91,52 @@ export async function waitForTx(txHash: string, timeoutMs = 300_000): Promise<UT
 
 type Signer = Payer
 
-async function run(parts: PartEntry[], payer: Signer, onSigned?: (hash: string) => void): Promise<{ hash: string; utxos: UTxO[] }> {
-  const built = await builder.build(parts, { payer })
+const isOwner = (p: Signer | OwnerWallet): p is OwnerWallet => typeof p === 'object' && 'keyHash' in p && 'api' in p
+const refKey = (u: { txHash: string; outputIndex: number }) => `${u.txHash}#${u.outputIndex}`
+
+async function run(
+  parts: PartEntry[],
+  payer: Signer | OwnerWallet,
+  onSigned?: (hash: string) => void,
+  keep?: Ref,
+): Promise<{ hash: string; utxos: UTxO[] }> {
+  // `keep`: an output of the payer this transaction must not spend.
+  const notKept = (u: { txHash: string; outputIndex: number }) => !keep || refKey(u) !== refKey(keep)
+  phase('build')
+  if (!isOwner(payer)) {
+    const built = await builder.build(parts, { payer, canSelect: notKept })
+    return finish(built, onSigned, false)
+  }
+  // A browser wallet syncs on its own schedule and can still list outputs the
+  // chain has spent; the ledger refuses a transaction built on one. Only
+  // outputs the chain still holds are selected.
+  const owner = payer
+  const live = new Set((await provider.fetchAddressUTxOs(owner.address)).map((u) => refKey(u.input)))
+  const canSelect = (u: { txHash: string; outputIndex: number; address: string }) =>
+    notKept(u) && (u.address !== owner.address || live.has(refKey(u)))
+  try {
+    return await finish(await builder.build(parts, { payer: owner.api, canSelect }), onSigned, true)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/insufficient|not enough|UTxO Balance/i.test(msg)) {
+      const listed = await owner.mesh.getUtxos().catch(() => [])
+      if (listed.some((u) => u.output.address === owner.address && !live.has(refKey(u.input)))) throw new Error('WALLET_BEHIND')
+    }
+    throw err
+  }
+}
+
+async function finish(
+  built: Awaited<ReturnType<typeof builder.build>>,
+  onSigned: ((hash: string) => void) | undefined,
+  ownerSigns: boolean,
+): Promise<{ hash: string; utxos: UTxO[] }> {
+  if (ownerSigns) phase('sign')
   await built.sign()
   await built.submit()
+  phase('block', built.txHash)
   onSigned?.(built.txHash)
-  const utxos = await waitForTx(built.txHash)
+  const utxos = await waitForTx(built.txHash).finally(settle)
   return { hash: built.txHash, utxos }
 }
 
@@ -103,6 +146,7 @@ async function run(parts: PartEntry[], payer: Signer, onSigned?: (hash: string) 
  * the last one makes them spend inputs that are already gone.
  */
 export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutMs = 120_000): Promise<void> {
+  phase('wallet', txHash)
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     try {
@@ -184,6 +228,77 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
 export const serialOf = (accountHash: string) =>
   `HU-${accountHash.slice(0, 4)}-${accountHash.slice(4, 8)}`.toUpperCase()
 
+// ---------- the shelf: Huar's own rules as reference scripts ----------
+
+/*
+ * With the four rules attached, issuing, paying and closing an account go past
+ * the ledger's 16 KiB transaction limit. Huar's two rules, the largest, are
+ * published once as reference scripts at an address only the owner's key can
+ * spend, and every later transaction reads them there instead of carrying them.
+ */
+const shelfScript = (ownerKeyHash: string): NativeScript => ({ type: 'all', scripts: [{ type: 'sig', keyHash: ownerKeyHash }] })
+
+/** The owner's shelf. It is not the revocation address: spending one never touches the other. */
+export const shelfAddress = (ownerKeyHash: string): string =>
+  serializeNativeScript(shelfScript(ownerKeyHash), undefined, NETWORK_ID).address
+
+const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
+const sizeOf = (p: PlutusScript) => p.code.length / 2
+
+/** The rules of an account that go on the shelf. */
+const shelved = (s: AccountScripts): PlutusScript[] => s.rules.filter((p) => [s.payeeHash, s.cosignHash].includes(hashOf(p)))
+
+type Shelf = Map<string, Ref>
+
+/** Where the account's shelved rules are, by script hash. Unreadable: as if empty, so the scripts go attached. */
+export async function readShelf(ownerKeyHash: string, s: AccountScripts): Promise<Shelf> {
+  const want = new Set(shelved(s).map(hashOf))
+  const shelf: Shelf = new Map()
+  if (want.size === 0) return shelf
+  try {
+    for (const u of await provider.fetchAddressUTxOs(shelfAddress(ownerKeyHash))) {
+      const h = u.output.scriptHash
+      if (h && want.has(h) && !shelf.has(h)) shelf.set(h, refOf(u))
+    }
+  } catch (err) {
+    console.warn('[huar] could not read the shelf:', err)
+  }
+  return shelf
+}
+
+/** The lovelace an output holding a script of `size` bytes needs, with a margin. */
+export const shelfLovelace = (size: number): bigint => BigInt(Math.ceil(((size + 300) * 4310) / 100_000)) * 100_000n
+
+/** The script itself, or where the shelf holds it. */
+const scriptInput = (p: PlutusScript, shelf: Shelf) => {
+  const at = shelf.get(hashOf(p))
+  // The hash, which a withdrawal needs; the builder reads the size from the
+  // output itself (it counts it in another CBOR wrapping than ours).
+  return at ? { reference: at, scriptHash: hashOf(p), version: p.version } : p
+}
+
+const stakeOf = (p: PlutusScript) => ({ type: 'SCRIPT' as const, value: hashOf(p) })
+const NO_DATA = mConStr0([])
+
+/** The library's registration, invocation and deregistration of a rule, reading it from the shelf when it is there. */
+const registerRule = (p: PlutusScript, shelf: Shelf) =>
+  certificate.stakeRegistration({ stake: stakeOf(p), witness: { plutus: scriptInput(p, shelf), redeemer: { data: NO_DATA } } })
+const deregisterRule = (p: PlutusScript, shelf: Shelf) =>
+  certificate.stakeDeregistration({ stake: stakeOf(p), witness: { plutus: scriptInput(p, shelf), redeemer: { data: NO_DATA } } })
+const invokeRule = (p: PlutusScript, shelf: Shelf, data: Parameters<typeof withdrawal.plutus>[0]['redeemer']['data'] = NO_DATA) =>
+  withdrawal.plutus({ script: scriptInput(p, shelf), redeemer: { data }, amount: 0n })
+
+/** The owner takes back the shelf of a closed account: the ADA the scripts held. */
+export async function reclaimShelf(ownerKeyHash: string, s: AccountScripts, owner: OwnerWallet, onSigned?: (h: string) => void): Promise<string | null> {
+  const refs = [...(await readShelf(ownerKeyHash, s)).values()]
+  if (refs.length === 0) return null
+  const parts = [
+    ...refs.map((utxo) => spend.native({ utxo, script: shelfScript(ownerKeyHash) })),
+    guard.pubKey({ keyHash: ownerKeyHash }),
+  ]
+  return (await run(parts, owner, onSigned)).hash
+}
+
 // ---------- the agent (operator) key, held in this browser ----------
 
 export function newAgentWords(): string[] {
@@ -231,7 +346,7 @@ export async function wordsMatchAgent(r: AccountRecord, words: string[]): Promis
 
 // ---------- creating an account: three signatures ----------
 
-export type Progress = (step: 'launch' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
+export type Progress = (step: 'launch' | 'shelf' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
 
 function pickSeed(utxos: UTxO[], avoid?: Ref): UTxO {
   const ok = utxos.filter((u) => !(avoid && u.input.txHash === avoid.txHash && u.input.outputIndex === avoid.outputIndex))
@@ -316,7 +431,7 @@ export async function createAccount(
       ...launchParts({ script: settings, seedUtxo: seed, datum, applyAuth: { kind: 'key', hash: r.ownerKeyHash } }),
       output({ address: agent.address, value: { lovelace: AGENT_FUEL }, label: 'agent-fuel' }),
     ]
-    const res = await run(parts, owner.api, sent('launch', refOf(seed)))
+    const res = await run(parts, owner, sent('launch', refOf(seed)))
     const settingsUtxo = res.utxos.find((u) => u.output.address === settingsAddress)
     const change = res.utxos.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
     if (!settingsUtxo) throw new Error('NO_RULEBOOK')
@@ -335,12 +450,14 @@ export async function createAccount(
 
   // 2. The account itself, with its rules registered.
   if (!r.steps.mint && (await landed('mint'))) {
-    r = { ...r, steps: { ...r.steps, mint: r.sent!.hash }, sent: undefined }
+    const hash = r.sent!.hash
+    r = r.depositInMint
+      ? { ...r, status: 'open', steps: { ...r.steps, mint: hash, deposit: hash }, sent: undefined }
+      : { ...r, steps: { ...r.steps, mint: hash }, sent: undefined }
     save(r)
-    progress('mint', 'done', r.steps.mint)
+    progress('mint', 'done', hash)
   }
   if (!r.steps.mint) {
-    progress('mint', 'sign')
     let seedUtxo: UTxO | undefined
     if (r.accountSeed) {
       seedUtxo = (await provider.fetchUTxOs(r.accountSeed.txHash)).find((u) => u.input.outputIndex === r.accountSeed!.outputIndex)
@@ -349,7 +466,34 @@ export async function createAccount(
     r = { ...r, accountSeed: refOf(seedUtxo) }
     save(r) // the account's address depends on this seed: keep it before sending
     const s = deriveScripts(r, agent.keyHash)
-    const parts = withAccountLovelace(
+    // Huar's rules go on the shelf first (one more signature), without spending the seed.
+    const shelf = await readShelf(r.ownerKeyHash, s)
+    const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
+    if (missing.length > 0) {
+      progress('shelf', 'sign')
+      const at = shelfAddress(r.ownerKeyHash)
+      const put = await run(
+        missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
+        owner,
+        (h) => progress('shelf', 'confirm', h),
+        refOf(seedUtxo),
+      )
+      for (const u of put.utxos) {
+        if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+      }
+      r = { ...r, steps: { ...r.steps, shelf: put.hash } }
+      save(r)
+      progress('shelf', 'done', put.hash)
+      await waitForWallet(owner, put.hash)
+    } else {
+      r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
+      progress('shelf', 'done')
+    }
+    progress('mint', 'sign')
+    // The first deposit rides in the same transaction: one signature and one wait fewer.
+    r = { ...r, depositInMint: true }
+    save(r)
+    const minted = withAccountLovelace(
       walletMintParts({
         script: s.account,
         walletTokenName: ACCOUNT_TOKEN_NAME,
@@ -359,16 +503,18 @@ export async function createAccount(
         registerScripts: s.rules,
         networkId: NETWORK_ID,
       }),
-      ACCOUNT_MIN_LOVELACE,
+      ACCOUNT_MIN_LOVELACE + BigInt(r.depositLovelace),
     )
-    const res = await run(parts, owner.api, sent('mint'))
-    r = { ...r, steps: { ...r.steps, mint: res.hash }, sent: undefined }
+    const parts = [...minted]
+    parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
+    const res = await run(parts, owner, sent('mint'))
+    r = { ...r, status: 'open', steps: { ...r.steps, mint: res.hash, deposit: res.hash }, sent: undefined }
     save(r)
     progress('mint', 'done', res.hash)
-    await waitForWallet(owner, res.hash)
   }
 
-  // 3. The first deposit.
+  // 3. The first deposit, for an account whose mint did not carry it (issued
+  //    before 11 December 2026 and resumed now).
   if (!r.steps.deposit && (await landed('deposit'))) {
     r = { ...r, status: 'open', steps: { ...r.steps, deposit: r.sent!.hash }, sent: undefined }
     save(r)
@@ -385,7 +531,7 @@ export async function createAccount(
       datum: s.datumWith(0, 0),
       deposit: [{ unit: 'lovelace', quantity: r.depositLovelace }],
     })
-    const res = await run(parts, owner.api, sent('deposit'))
+    const res = await run(parts, owner, sent('deposit'))
     r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash }, sent: undefined }
     save(r)
     progress('deposit', 'done', res.hash)
@@ -476,7 +622,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const datum = s.datumWith(st.period, Number(st.accSpend))
   const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
-  return (await run(parts, owner.api, onSigned)).hash
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- the agent pays ----------
@@ -525,16 +671,13 @@ export async function agentPay(
   })
   // A revocable mandate holds while the owner's anchor is unspent: the payment reads it.
   if (mandate?.revocable) parts.push(referenceInput({ utxo: mandate.revocable }))
-  if (mandate && s.cosign) {
-    // The library invokes every rule with its default redeemer; cosign_above
-    // gets the mandate instead.
-    const cosign = s.cosign
-    const redeemer = mandateRedeemer(s.accountHash, mandate)
-    parts[1] = s.rules.map((script) =>
-      script === cosign ? withdrawal.plutus({ script, redeemer: { data: redeemer }, amount: 0n }) : invokeWithdrawalScript(script),
-    )
-  }
+  // Every rule runs, read from the shelf when it is there. cosign_above gets
+  // the mandate as its redeemer when there is one.
+  const shelf = await readShelf(r.ownerKeyHash, s)
+  const mandateData = mandate && s.cosign ? mandateRedeemer(s.accountHash, mandate) : null
+  parts[1] = s.rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
   let built: Awaited<ReturnType<typeof builder.build>>
+  phase('build')
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
     // before anything is signed or sent.
@@ -542,14 +685,21 @@ export async function agentPay(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
+    // The evaluated transaction, for whoever debugs a refusal from the console.
+    const tx = (err as { details?: { tx?: string } })?.details?.tx
+    if (tx) (globalThis as { huarRefusedTx?: string }).huarRefusedTx = tx
     const refusal = attributeRefusal(msg, s, w.accSpend > BigInt(r.capLovelace))
     return { ok: false, ...refusal, ...(refusal.rule === 'cap' ? { after: w.accSpend } : {}) }
   }
   await built.sign() // the agent's key
-  if (cosigner) await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
+  if (cosigner) {
+    phase('sign')
+    await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
+  }
   await built.submit()
+  phase('block', built.txHash)
   onSigned(built.txHash)
-  await waitForTx(built.txHash)
+  await waitForTx(built.txHash).finally(settle)
   return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
 }
 
@@ -560,7 +710,7 @@ export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace:
   await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   if (!agent.address) throw new Error('NO_AGENT_KEY')
-  return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
+  return (await run([output({ address: agent.address, value: { lovelace } })], owner, onSigned)).hash
 }
 
 /** The agent returns what it has left to `to` (after the account is closed). */
@@ -588,7 +738,20 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
     admin: s.owner,
     deregisterScripts: s.rules,
   })
-  return (await run(parts, owner.api, onSigned)).hash
+  const shelf = await readShelf(r.ownerKeyHash, s)
+  parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
+  const hash = (await run(parts, owner, onSigned)).hash
+  // Then the shelf's ADA comes back too: a second signature, and the close
+  // has already happened if the owner declines it or it fails.
+  if (shelf.size > 0) {
+    try {
+      await waitForWallet(owner, hash)
+      await reclaimShelf(r.ownerKeyHash, s, owner)
+    } catch (err) {
+      console.warn('[huar] the shelf stays for later:', err)
+    }
+  }
+  return hash
 }
 
 // ---------- revocation anchor (spec §5.2) ----------
@@ -617,7 +780,7 @@ export async function findAnchor(ownerKeyHash: string): Promise<Ref | null> {
 export async function createAnchor(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<Ref> {
   await assertSameOwner(owner)
   const address = revocationAddress(r.ownerKeyHash)
-  const { hash, utxos } = await run([output({ address, value: { lovelace: ANCHOR_LOVELACE } })], owner.api, onSigned)
+  const { hash, utxos } = await run([output({ address, value: { lovelace: ANCHOR_LOVELACE } })], owner, onSigned)
   const made = utxos.find((u) => u.output.address === address)
   if (!made) throw new Error('ANCHOR_NOT_FOUND')
   await waitForWallet(owner, hash)
@@ -635,7 +798,7 @@ export async function revokeMandates(r: AccountRecord, owner: OwnerWallet, ancho
     // Named as a required signer too, so the wallet knows its key must sign.
     guard.pubKey({ keyHash: r.ownerKeyHash }),
   ]
-  return (await run(parts, owner.api, onSigned)).hash
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- formatting ----------
@@ -672,6 +835,7 @@ export async function signMandate(
   await assertSameOwner(owner)
   const s = deriveScripts(r, (await agentIdentity(r)).keyHash)
   const payload = mandatePayload(s.accountHash, terms)
+  phase('sign')
   const res = await owner.mesh.signData(payload, owner.address, false)
   const c = readCose(res.signature, res.key)
   if (c.payload !== payload) throw new Error('MANDATE_OTHER_PAYLOAD')

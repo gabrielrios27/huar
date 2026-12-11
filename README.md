@@ -55,36 +55,46 @@ You need a CIP-30 browser wallet (Lace or Eternl) set to **Preprod** with some t
 
 What you can do in it:
 
-1. **Issue an account** (three signatures): a rulebook naming the agent as the only operator; the account with its rules; and a first deposit. The rules are a weekly cap, a fee cap per payment, the payees the agent may pay, and an amount above which you must co-sign. Each rule is a staking script with a 2 ADA deposit, returned on close.
+1. **Issue an account** (three signatures): a rulebook naming the agent as the only operator; the payee and co-sign rules, published once as reference scripts at an address only your key can spend; and the account with its rules and your first deposit, in one transaction. The rules are a weekly cap, a fee cap per payment, the payees the agent may pay, and an amount above which you must co-sign. Each rule is a staking script with a 2 ADA deposit, returned on close. The two larger rules are read by reference because, with all four inlined, the account's transaction would go over the ledger's 16 KB limit (it measured 16,585 bytes). While the chain confirms each step, the app says what it is waiting for and for how long.
 2. **Pay as the agent** from the agent console. The agent is a key generated in your browser and stored in its local storage: a throwaway Preprod key, never use it for real funds. The console tells you beforehand what the chain will do, and lets you send a payment that breaks a rule anyway, so you can watch the chain refuse it. Every attempt lands in the ledger, paid or refused, with the rule that decided it. Payments the agent made from elsewhere (an agent running outside the browser, or before the account was restored here) are read back from the chain into the ledger; refused attempts are never submitted, so only the browser that made them lists them. A payment can carry a concept or an invoice number: it goes on chain as a CIP-20 message (metadata label 674), so the ledger, its CSV and any explorer show what each payment was for. The ledger downloads as CSV, one row per attempt with its transaction link, for whoever reconciles the account. A payment above your co-sign amount asks your wallet for a second signature.
    **Try to trick your agent** (in the console) shows the attack this account is built for: an invoice with instructions hidden in it, the agent obeys and tries to send the whole balance to an attacker, and the chain refuses it with the rule that stopped it. It is only sent when your rules will refuse it; if they would let it through, the app says so and sends nothing.
 3. **Sign a mandate** so the agent can pay above your co-sign amount while you are away: to one payee, up to an amount per payment, until a deadline, or for one payment only. Your wallet signs it once (CIP-30 `signData`), and `cosign_above` checks that signature on chain on every payment that uses it ([`spec/huar.md`](spec/huar.md) §5.2).
    You sign **text you can read**, not binary data: the payee's whole address, the amount, the deadline. `cosign_above` writes that same text on chain from the mandate's fields (bech32 checksum included) and checks your signature over it, so what your wallet showed you is what the chain enforces. A compromised page can show you anything on its own screen, but not change what you signed.
    You can **revoke** your mandates at any moment. The first mandate parks 1.5 ADA at your revocation address, a native script that only your key can spend and that your wallet never spends by accident. Each mandate names that output, and `cosign_above` checks that the payment reads it, still unspent, at that address. "Revoke" spends it back to you, and every mandate that named it stops working at once. On Preprod, with a test wallet: an anchor [created](https://preprod.cexplorer.io/tx/11aa3fe3b83121a34708f6a217f5f132f8ff6abc3f42e93f33985d01307daaf5) and [spent back](https://preprod.cexplorer.io/tx/84eec5c2ab71d00c94c56af9dd6341eab881ee3e4126e71cd0dc7dbbe47fa1c7).
 4. **Deposit** more at any time, and send the agent ADA for its fees when it runs low.
-5. **Close the account** at any moment: you get everything back, the rules are deregistered, and the agent returns its leftover fee ADA.
+5. **Close the account** at any moment: you get everything back, the rules are deregistered, a second signature takes back the ADA of the published rules, and the agent returns its leftover fee ADA.
 6. **Export the account file** for an agent that runs outside the browser, or to keep: if this browser's storage is cleared, **restore** the account from that file to see it, deposit and close it. The agent key is not in the file; paste its words back to pay from the browser again.
 
 **What is real and what is simulated here.** The agent in this repository is a signing key that the console drives: a person picks the payee and the amount, and no language model reads invoices. In *Try to trick your agent*, the invoice and its hidden instruction are fixed text, and the "obeying" is a button. What is real is everything after that: the transaction the agent's key builds and signs, and the chain accepting or refusing it. That is the point of Huar: the rules do not depend on what the agent understood, so an AI agent plugged into the same key, through the account file, is bound by exactly the same scripts.
 
 ### A live account on Preprod
 
-Every account's scripts are parameterized by its owner, its agent and its rules, so each account has its own hashes. This is one issued from the dApp on 10 December 2026, with a weekly cap of 20 ADA and a fee cap of 3 ADA:
+Every account's scripts are parameterized by its owner, its agent and its rules, so each account has its own hashes. This is `HU-B6B2-5195`, issued from the dApp on 11 December 2026 with all four rules: a weekly cap of 20 ADA, a fee cap of 3 ADA, the demo supplier as the only payee, and the owner's signature above 10 ADA.
 
 | What | Value |
 |---|---|
-| Account address | [`addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk`](https://preprod.cexplorer.io/address/addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk) |
-| Account script hash, also the policy ID of its account token (`HUARACCT`) | `815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64` |
-| Weekly cap rule (`lovelace_spending_period_limit`) | `ecab3c1e322b360f508acc16824b5a25933fabe04d87fc5631e203f7` |
-| Fee cap rule (`fee_cap`) | `4b62c01fe68af2e8f69d1ac584a8cb8f2af943c49c0eb8997e5960fb` |
-| Rulebook (Settings) launch tx | [`5ab9d8ea…001c4b15`](https://preprod.cexplorer.io/tx/5ab9d8eaf202cc17c1a3ddea23fa01b1ef8eabb4e290ba62062804b6001c4b15) |
-| Account mint tx | [`46f4c8c8…39325645`](https://preprod.cexplorer.io/tx/46f4c8c8a9da913152c599cb61a46c644ca0a5af86f5f5a1e837eeee39325645) |
-| First deposit tx | [`c78f718a…374dd9ca`](https://preprod.cexplorer.io/tx/c78f718abb5b3999be6cf82ca2ecd67bdcc6c8ad2245278773ba1997374dd9ca) |
-| A 5 ADA payment by the agent, inside the cap | [`e9706159…57ffbdc8`](https://preprod.cexplorer.io/tx/e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8) |
+| Account address | [`addr_test1wzmty5v4ck3qxx7tegyl4g3txxxpzw67ztg4rvxel9lnzlc8pesfx`](https://preprod.cexplorer.io/address/addr_test1wzmty5v4ck3qxx7tegyl4g3txxxpzw67ztg4rvxel9lnzlc8pesfx) |
+| Account script hash, also the policy ID of its account token (`HUARACCT`) | `b6b25195c5a2031bcbca09faa22b318c113b5e12d151b0d9f97f317f` |
+| Weekly cap rule (`lovelace_spending_period_limit`) | `889cc0402f85123ed5e2ea7e75c4664a19bb86fa84a5c3cc0f80125c` |
+| Fee cap rule (`fee_cap`) | `c0ba5a9e783d1877f5eab28b65fe88747ba43e1e0b0a161233f2b8f0` |
+| Approved payees rule (`payee_allow_list`, ours) | `b4b24464f46152180327586d095b0dafb7764aba3e3f0ff8b377722f` |
+| Co-sign rule (`cosign_above`, ours) | `866573fba88ebe70eb2ab79f05f9acdaa23d42e64cd74824829eaaed` |
+| Rulebook (Settings) launch tx | [`938d90aa…ec1a75bd`](https://preprod.cexplorer.io/tx/938d90aa879fc9f173ccb006cfabedf21325bcebf3b53181ea0fa615ec1a75bd) |
+| Rules published as reference scripts | [`ec80b33e…5ce90827`](https://preprod.cexplorer.io/tx/ec80b33e056bb73eb415cb28d9359e5916917d8a035f2fb32f01a07b5ce90827) |
+| Account mint, with the first deposit | [`6be923e0…114961bf`](https://preprod.cexplorer.io/tx/6be923e01218ff189d04505da1665af9a5ed0b418090076a224793af114961bf) |
+| A 5 ADA payment by the agent to the supplier | [`250154b8…d605b630`](https://preprod.cexplorer.io/tx/250154b8f3d87777955d07b4b56bbe3505c4d68afc5d8fd9e1cde606d605b630) |
 
-A 17 ADA payment that would have taken the week to 22 of 20 ADA was refused when the transaction was evaluated: the evaluator reported that the script `ecab3c1e…` failed. A refused payment is never submitted, so it has no transaction on chain.
+The rest of the rules were checked the same day on `HU-262D-DAE3`, an account issued with the same four rules and then closed (refused payments are never submitted, so they have no transaction):
 
-A second account, issued with all four rules (only to the demo supplier; co-sign above 10 ADA), was used to check the payee rule: a 2 ADA payment to the supplier [went through](https://preprod.cexplorer.io/tx/6f61a640ec32f2b5c692f91e7fde60b957c5224e75562bc0996c7f6e64125988) and a 2 ADA payment to an address not on the list was refused at evaluation by `payee_allow_list` (script `d59bc178…`, the version before the native-token check was added). It was then closed. Its rulebook and account: [`080f07bd…`](https://preprod.cexplorer.io/tx/080f07bd5373246a70a31c599af23491bca785b071b938bc1e87386ff3b10789), [`8e6abdf3…`](https://preprod.cexplorer.io/tx/8e6abdf3d0a828a27e52c657f8cb75805eb840c15d126e1afb1dfe7d109b0506).
+- 5 ADA to the supplier: [paid](https://preprod.cexplorer.io/tx/9166aef40cec21341d561418f1b2320b3e5beecc2a3e01b4054f02136f745f9b).
+- 2 ADA to an address not on the list: refused at evaluation by `payee_allow_list` (script `0c15fec7…`).
+- 12 ADA without the owner: refused at evaluation by `cosign_above` (script `5ccc0bb5…`).
+- 12 ADA approved in the owner's wallet: [paid](https://preprod.cexplorer.io/tx/dc926f768c7da13f9378a9953477b22f4a32426079eef934d58ca83e87202233).
+- A mandate signed in Lace (to the supplier, up to 15 ADA, three days), whose readable text the wallet showed in full; then 12 ADA under it, with no signature asked: [paid](https://preprod.cexplorer.io/tx/c014a858a12b5067c3a1334456c830f28e8ea38eb26100398770bc8d064c870f). 16 ADA was over the mandate, and the app asked for the owner's signature again.
+- After "Revoke", the anchor was spent and the same 12 ADA payment no longer offered the mandate.
+- [Closed](https://preprod.cexplorer.io/tx/6d17ce72ce2166fc2b8e3e1f363a0d280e62d216649988ddd98e7788e2f54ec4): everything back to the owner, then the published rules' ADA too.
+
+An earlier account, issued on 10 December with the weekly cap and the fee cap only, refused a 17 ADA payment that would have taken the week to 22 of 20 ADA: the evaluator reported that its cap script failed.
 
 ### Security model
 

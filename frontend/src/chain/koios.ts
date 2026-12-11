@@ -13,6 +13,7 @@ export async function koiosPost<T>(path: string, body: unknown): Promise<T> {
     headers: { 'content-type': 'application/json', ...(koiosToken ? { authorization: `Bearer ${koiosToken}` } : {}) },
     body: JSON.stringify(body),
   })
+  if (res.status === 429 || res.status === 403) throw new Error('PROVIDER_LIMIT')
   if (!res.ok) throw new Error(`Koios ${path}: ${res.status}`)
   return (await res.json()) as T
 }

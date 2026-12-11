@@ -1,4 +1,4 @@
-import { BlockfrostProvider, KoiosProvider } from '@meshsdk/core'
+import { BlockfrostProvider, KoiosProvider, type UTxO } from '@meshsdk/core'
 
 export const NETWORK = 'preprod' as const
 export const NETWORK_ID = 0 as const
@@ -17,6 +17,24 @@ function koios(): KoiosProvider {
   if (!koiosToken) {
     const headers = (p as unknown as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })._axiosInstance.defaults.headers
     delete headers.Authorization
+  }
+  // Mesh answers any Koios failure here with an empty list, so a rate limit
+  // would read as "the account is not on chain". Ask the same way, but let a
+  // failure be a failure.
+  const raw = p as unknown as {
+    _axiosInstance: { post: (path: string, body: unknown) => Promise<{ data: { utxo_set: unknown[] }[] }> }
+    toUTxO: (u: unknown, address: string) => UTxO
+  }
+  p.fetchAddressUTxOs = async (address: string, asset?: string) => {
+    let data
+    try {
+      data = (await raw._axiosInstance.post('address_info', { _addresses: [address] })).data
+    } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status
+      throw new Error(status === 429 || status === 403 ? 'PROVIDER_LIMIT' : 'PROVIDER_DOWN')
+    }
+    const utxos = data.flatMap((info) => info.utxo_set).map((u) => raw.toUTxO(u, address))
+    return asset === undefined ? utxos : utxos.filter((u) => u.output.amount.some((a) => a.unit === asset))
   }
   return p
 }

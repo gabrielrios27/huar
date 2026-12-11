@@ -6,7 +6,7 @@ import type { Payment } from '../chain/store'
 import { useI18n, type Key } from '../i18n'
 import { short, TxLink } from './parts'
 
-const RULE: Record<string, Key> = {
+export const RULE: Record<string, Key> = {
   cap: 'why.cap',
   fee: 'why.fee',
   payee: 'why.payee',
@@ -73,7 +73,8 @@ export function Ledger({
         <ol className="stubs">
           {list.map((p) => {
             const amount = BigInt(p.lovelace)
-            const share = cap > 0n ? Math.min(1, Number((amount * 10000n) / cap) / 10000) : 0
+            // Refused by a rule on chain, or never sent at all (the app or the network failed).
+            const state = p.status === 'refused' && p.rule === 'notsent' ? 'notsent' : p.status
             const why =
               p.rule === 'cap' && p.after
                 ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
@@ -89,7 +90,7 @@ export function Ledger({
                     ? t('why.interrupted')
                     : (p.reason ?? '')
             return (
-              <li key={p.id} className={`stub is-${p.status}`}>
+              <li key={p.id} className={`stub is-${state}`} data-pay={p.id}>
                 <div className="stub-top">
                   <span className="serial">{p.serial}</span>
                   <span className="when">{time(p.at)}</span>
@@ -99,12 +100,15 @@ export function Ledger({
                     <span className="num">{fmtAda(amount)}</span>
                     <small> ADA</small>
                   </span>
-                  <span className={`stamp stamp-${p.status}`}>
-                    {p.status === 'paid' ? t('stamp.paid') : p.status === 'refused' ? t('stamp.refused') : t('stamp.signing')}
+                  <span className={`stamp stamp-${state}`}>
+                    {state === 'paid'
+                      ? t('stamp.paid')
+                      : state === 'notsent'
+                        ? t('stamp.notsent')
+                        : state === 'refused'
+                          ? t('stamp.refused')
+                          : t('stamp.signing')}
                   </span>
-                </div>
-                <div className="bar" aria-hidden="true">
-                  <i style={{ inlineSize: `${Math.max(2, share * 100)}%` }} />
                 </div>
                 <div className="stub-foot">
                   <span>
@@ -115,9 +119,14 @@ export function Ledger({
                 {p.memo && <p className="memo-line">“{p.memo}”</p>}
                 {p.cosigned && <span className="cosigned">✓ {t('ledger.cosigned')}</span>}
                 {p.byMandate && <span className="cosigned">✓ {t('ledger.byMandate')}</span>}
-                {p.status === 'refused' && (
+                {state === 'refused' && (
                   <p className="why">
                     <b>{p.rule ? t(RULE[p.rule] ?? 'why.ledger') : t('why.ledger')}.</b> {why}
+                  </p>
+                )}
+                {state === 'notsent' && (
+                  <p className="why why-notsent">
+                    {why} {t('why.notsent.d')}
                   </p>
                 )}
               </li>
