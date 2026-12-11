@@ -1616,13 +1616,15 @@ function Open({
               </a>
             </div>
             {scripts && (
-              <p className="hint addr">
-                {t('open.address')} <AddrLink address={scripts.accountAddress} />
-                <span className="block warn-line">{t('open.address.warn')}</span>
-              </p>
-            )}
-            {scripts && (
-              <div className="for-agent">
+              // Used now and then: kept folded so the everyday controls lead. Open
+              // while the agent key is missing here, since paying needs it.
+              <details className="more-tools" open={!hasKey}>
+                <summary>{t('more.title')}</summary>
+                <p className="hint addr">
+                  {t('open.address')} <AddrLink address={scripts.accountAddress} />
+                  <span className="block warn-line">{t('open.address.warn')}</span>
+                </p>
+                <div className="for-agent">
                 <p className="hint">
                   <strong>{t('export.title')}</strong> {t('export.d')}
                 </p>
@@ -1671,7 +1673,8 @@ function Open({
                     </form>
                   )}
                 </div>
-              </div>
+                </div>
+              </details>
             )}
           </div>
         </div>

@@ -2046,3 +2046,43 @@ button.account-chip:focus-visible {
   pointer-events: none;
   color: var(--act);
 }
+
+/* Occasional tools under the account: folded by default. */
+.more-tools {
+  margin-top: 1rem;
+  border-top: 1px dashed var(--hair-2, var(--hair));
+  padding-top: 0.6rem;
+}
+.more-tools > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--act);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.more-tools > summary::-webkit-details-marker {
+  display: none;
+}
+.more-tools > summary::before {
+  content: '';
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms var(--ease);
+}
+.more-tools[open] > summary::before {
+  transform: rotate(45deg);
+}
+.more-tools > summary:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 3px;
+}
+.more-tools .for-agent {
+  border-top: 0;
+  padding-top: 0;
+}
