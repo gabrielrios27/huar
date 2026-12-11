@@ -11,6 +11,8 @@ export type Phase =
   | 'block'
   /** On chain; waiting for the owner's wallet to see it before the next signature. */
   | 'wallet'
+  /** Waiting for a moment the chain sets: the rulebook applies a change only after its proposal's window. */
+  | 'hold'
   /** Done. */
   | 'done'
 
