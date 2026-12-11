@@ -14,8 +14,10 @@ import {
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
+  invokeWithdrawalScript,
   walletSpendParts,
 } from '@contracts-library/meshjs'
+import { blake2b } from '@noble/hashes/blake2b'
 import {
   type Asset,
   deserializeAddress,
@@ -28,7 +30,9 @@ import {
   resolveScriptHash,
   TxBuilder,
   type UTxO,
+  withdrawal,
 } from '@meshsdk/core'
+import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
@@ -168,7 +172,7 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
     depositors: [],
   })
   const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : [])]
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, capHash, feeHash, payeeHash, cosignHash, datumWith, agentKeyHash }
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, cosign, capHash, feeHash, payeeHash, cosignHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -485,6 +489,8 @@ export async function agentPay(
   cosigner?: OwnerWallet,
   /** A concept or invoice number: public, on chain, as a CIP-20 message. */
   memo?: string,
+  /** A mandate the owner signed, standing in for their signature above the co-sign amount. */
+  mandate?: SignedMandate,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -509,8 +515,18 @@ export async function agentPay(
     signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
     spenderScripts: s.rules,
     validFrom: w.from,
-    validUntil: w.until,
+    // A mandate's deadline bounds the transaction too.
+    validUntil: mandate ? Math.min(w.until, mandate.until) : w.until,
   })
+  if (mandate && s.cosign) {
+    // The library invokes every rule with its default redeemer; cosign_above
+    // gets the mandate instead.
+    const cosign = s.cosign
+    const redeemer = mandateRedeemer(s.accountHash, mandate)
+    parts[1] = s.rules.map((script) =>
+      script === cosign ? withdrawal.plutus({ script, redeemer: { data: redeemer }, amount: 0n }) : invokeWithdrawalScript(script),
+    )
+  }
   let built: Awaited<ReturnType<typeof builder.build>>
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
@@ -583,4 +599,28 @@ export function newPayment(r: AccountRecord, serialBase: string, payee: string, 
     at: Date.now(),
     status: 'signing',
   }
+}
+
+// ---------- signed mandates (spec §5.2) ----------
+
+const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16))
+
+/**
+ * The owner signs a mandate in their wallet (CIP-30 signData). Checked before it
+ * is kept: the wallet signed exactly the mandate's bytes, with the owner's key.
+ */
+export async function signMandate(
+  r: AccountRecord,
+  owner: OwnerWallet,
+  terms: Pick<SignedMandate, 'payee' | 'payeeLabel' | 'max' | 'until' | 'singleUse'>,
+): Promise<SignedMandate> {
+  await assertSameOwner(owner)
+  const s = deriveScripts(r, (await agentIdentity(r)).keyHash)
+  const payload = mandatePayload(s.accountHash, terms)
+  const res = await owner.mesh.signData(payload, owner.address, false)
+  const c = readCose(res.signature, res.key)
+  if (c.payload !== payload) throw new Error('MANDATE_OTHER_PAYLOAD')
+  if (toHex(blake2b(fromHex(c.key), { dkLen: 28 })) !== r.ownerKeyHash) throw new Error('MANDATE_OTHER_KEY')
+  return { ...terms, protected: c.protected, key: c.key, signature: c.signature, signedAt: Date.now() }
 }

@@ -1,3 +1,5 @@
+import type { SignedMandate } from './signedMandate'
+
 export type Ref = { txHash: string; outputIndex: number }
 
 export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'fuel' | 'ledger' | 'notsent'
@@ -23,6 +25,8 @@ export type Payment = {
   cosigned?: boolean
   /** A concept or invoice number, sent on chain with the payment (CIP-20). */
   memo?: string
+  /** Paid above the co-sign amount on a mandate the owner signed beforehand. */
+  byMandate?: boolean
 }
 
 export type AccountRecord = {
@@ -50,6 +54,8 @@ export type AccountRecord = {
    * second mint would issue a second account and orphan the first).
    */
   sent?: { step: 'launch' | 'mint' | 'deposit'; hash: string; seed?: Ref }
+  /** Mandates the owner signed for this account (spec §5.2). */
+  mandates?: SignedMandate[]
   status: 'draft' | 'creating' | 'open' | 'closed'
   period: number
   accSpend: string

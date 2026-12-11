@@ -19,6 +19,7 @@ import {
   lovelaceOf,
   readCapState,
   rulesMatchChain,
+  signMandate,
   strandedAt,
   sweepAgent,
   topUpAgent,
@@ -35,7 +36,9 @@ import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
-import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, saveRecord } from './chain/store'
+import { mandateCovers, type SignedMandate } from './chain/signedMandate'
+import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
+import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
@@ -117,6 +120,9 @@ const CODES: Record<string, Key> = {
   NO_FUNDS: 'err.noFunds',
   WALLET_MISSING: 'err.walletMissing',
   WALLET_SWITCHED: 'err.walletSwitched',
+  MANDATE_OTHER_PAYLOAD: 'err.mandateOtherPayload',
+  MANDATE_OTHER_KEY: 'err.mandateOtherKey',
+  COSE_UNREADABLE: 'err.coseUnreadable',
 }
 
 function friendly(e: unknown, t: T): string {
@@ -150,6 +156,8 @@ export default function App() {
   const [now, setNow] = useState(() => Date.now())
 
   const [accountLovelace, setAccountLovelace] = useState<bigint | null>(null)
+  // The account's current output: a single-use mandate names it.
+  const [accountRef, setAccountRef] = useState<Ref | null>(null)
   const [agentLovelace, setAgentLovelace] = useState<bigint | null>(null)
   const [ownerLovelace, setOwnerLovelace] = useState<bigint | null>(null)
   const [agentAddress, setAgentAddress] = useState<string>('')
@@ -243,6 +251,7 @@ export default function App() {
         const sc = deriveScripts(r, agent.keyHash)
         const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
+        setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
         // Payments the agent made outside this browser, or before the account
@@ -349,17 +358,25 @@ export default function App() {
     }
   }
 
-  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, memo: string) {
+  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, memo: string, mandate?: SignedMandate) {
     if (!record || (cosign && !owner)) return
     setSending(true)
     try {
-      await payNow(payee, payeeLabel, amount, cosign, record, memo.trim())
+      await payNow(payee, payeeLabel, amount, cosign, record, memo.trim(), mandate)
     } finally {
       setSending(false)
     }
   }
 
-  async function payNow(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, record: AccountRecord, memo: string) {
+  async function payNow(
+    payee: string,
+    payeeLabel: string,
+    amount: bigint,
+    cosign: boolean,
+    record: AccountRecord,
+    memo: string,
+    mandate?: SignedMandate,
+  ) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
     let r: AccountRecord = { ...record, payments: [...record.payments, p] }
@@ -369,11 +386,11 @@ export default function App() {
       persist(r)
     }
     try {
-      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined)
+      const out = await agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate)
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
-        update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined })
+        update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined, byMandate: mandate ? true : undefined })
         setFlash((f) => f + 1)
       } else {
         update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
@@ -474,6 +491,25 @@ export default function App() {
     } catch (e) {
       setIssueError(friendly(e, t))
     }
+  }
+
+  /** The owner signs a mandate in their wallet; it is kept with the account. */
+  async function signMandateNow(terms: MandateTerms): Promise<boolean> {
+    if (!record || !owner) return false
+    setError(null)
+    try {
+      const m = await signMandate(record, owner, terms)
+      persist({ ...record, mandates: [...(record.mandates ?? []), m] })
+      return true
+    } catch (e) {
+      setError(friendly(e, t))
+      return false
+    }
+  }
+
+  function forgetMandate(signedAt: number) {
+    if (!record) return
+    persist({ ...record, mandates: (record.mandates ?? []).filter((m) => m.signedAt !== signedAt) })
   }
 
   /** The owner pastes the agent's words back into a restored account. */
@@ -599,6 +635,9 @@ export default function App() {
             ownerLovelace={ownerLovelace}
             onClose={close}
             onAgentKey={restoreAgentKey}
+            accountRef={accountRef}
+            onSignMandate={signMandateNow}
+            onForgetMandate={forgetMandate}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -945,6 +984,9 @@ function Open({
   ownerLovelace,
   onClose,
   onAgentKey,
+  accountRef,
+  onSignMandate,
+  onForgetMandate,
 }: {
   record: AccountRecord
   now: number
@@ -958,12 +1000,15 @@ function Open({
   flash: number
   sending: boolean
   ownerName: string
-  onPay: (payee: string, label: string, amount: bigint, cosign: boolean, memo: string) => Promise<void>
+  onPay: (payee: string, label: string, amount: bigint, cosign: boolean, memo: string, mandate?: SignedMandate) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
   onFuel: (amount: bigint) => Promise<void>
   ownerLovelace: bigint | null
   onClose: () => Promise<void>
   onAgentKey: (words: string[]) => Promise<boolean>
+  accountRef: Ref | null
+  onSignMandate: (terms: MandateTerms) => Promise<boolean>
+  onForgetMandate: (signedAt: number) => void
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -1031,6 +1076,11 @@ function Open({
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
   const [memo, setMemo] = useState('')
+  // A mandate the owner signed that covers this payment: the agent pays alone.
+  const cover =
+    cosignAt !== null && amountL && amountL > cosignAt
+      ? (record.mandates ?? []).find((m) => mandateCovers(m, { payee, lovelace: amountL, now, accountRef }))
+      : undefined
   const [wordsBad, setWordsBad] = useState(false)
   const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !noFuel
   const noteRef = useRef<HTMLElement>(null)
@@ -1112,7 +1162,20 @@ function Open({
               {cosignAt !== null && (
                 <div>
                   <dt>{t('rule.cosign')}</dt>
-                  <dd>{t('rule.cosign.d', { x: fmtAda(cosignAt) })}</dd>
+                  <dd>
+                    {t('rule.cosign.d', { x: fmtAda(cosignAt) })}
+                    <MandatePanel
+                      payees={approvedList}
+                      labelOf={labelOf}
+                      mandates={record.mandates ?? []}
+                      now={now}
+                      accountRef={accountRef}
+                      walletName={ownerName}
+                      disabled={accountBusy}
+                      onSign={onSignMandate}
+                      onForget={onForgetMandate}
+                    />
+                  </dd>
                 </div>
               )}
               {(approvedList.length === 0 || cosignAt === null) && (
@@ -1359,7 +1422,8 @@ function Open({
             )}
             {verdict === 'cosign' && (
               <>
-                <b>{t('console.needsYou', { x: fmtAda(cosignAt ?? 0n) })}</b> {t('console.needsYou.d', { wallet: ownerName })}
+                <b>{t('console.needsYou', { x: fmtAda(cosignAt ?? 0n) })}</b>{' '}
+                {cover ? t('console.mandate.d') : t('console.needsYou.d', { wallet: ownerName })}
               </>
             )}
             {verdict === 'ok' && (
@@ -1371,7 +1435,13 @@ function Open({
           <div className="console-actions">
             {verdict === 'cosign' ? (
               <>
-                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
+                {cover && (
+                  <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo, cover)}>
+                    {busy ? t('console.sending') : t('console.mandate')}
+                    {!busy && <IconArrow />}
+                  </button>
+                )}
+                <button type="button" className={`btn ${cover ? 'ghost' : ''}`} disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
                   <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
                 </button>
                 <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo)}>

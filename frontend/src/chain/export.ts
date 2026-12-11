@@ -23,6 +23,8 @@ export type AgentAccountFile = {
   settingsRef: AccountRecord['settingsRef'] | null
   agentAddress: string | null
   ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null }
+  /** Mandates the owner signed: an agent passes one to `cosign_above` (spec §5.2). */
+  mandates: AccountRecord['mandates']
 }
 
 type Scripts = {
@@ -55,6 +57,7 @@ export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): 
     settingsRef: r.settingsRef ?? null,
     agentAddress: s.agentAddress ?? r.agentAddress ?? null,
     ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null },
+    mandates: (r.mandates ?? []).filter((m) => m.until > Date.now()),
   }
 }
 

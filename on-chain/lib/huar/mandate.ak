@@ -6,11 +6,17 @@
 //// outputs. It is the same quantity the library's spending limits bound.
 //// See spec/huar.md §5.
 
+use aiken/builtin
+use aiken/cbor
 use aiken/collection/list
-use aiken/crypto.{VerificationKeyHash}
+use aiken/crypto.{
+  ScriptHash, Signature, VerificationKey, VerificationKeyHash, blake2b_224,
+  verify_ed25519_signature,
+}
+use aiken/interval.{Finite}
 use cardano/address.{Address, Credential, Script}
 use cardano/assets.{AssetName, Lovelace}
-use cardano/transaction.{Output, Transaction}
+use cardano/transaction.{Output, OutputReference, Transaction}
 use contracts_library/smart_wallet/checks.{sum_at_credential}
 use contracts_library/smart_wallet/withdrawal_scripts/hidden_outflow_logic.{
   no_hidden_outflows,
@@ -128,17 +134,117 @@ pub fn cosign_params_valid(threshold: Lovelace) -> Bool {
   threshold >= 0
 }
 
+/// What the owner signs ahead of time so the operator may pay above the
+/// threshold without the owner online. See spec/huar.md §5.2.
+pub type Mandate {
+  account: ScriptHash,
+  payee: Address,
+  max: Lovelace,
+  until: Int,
+  single_use: Option<OutputReference>,
+}
+
+/// `cosign_above`'s redeemer. `OwnerSigns` is constructor 0 with no fields:
+/// the library's default redeemer for a spender script.
+pub type CosignRedeemer {
+  OwnerSigns
+  WithMandate {
+    mandate: Mandate,
+    protected: ByteArray,
+    key: VerificationKey,
+    signature: Signature,
+  }
+}
+
+/// A CBOR byte-string head for `n` bytes (major type 2).
+fn bytes_head(n: Int) -> ByteArray {
+  if n < 24 {
+    builtin.cons_bytearray(0x40 + n, #"")
+  } else if n < 256 {
+    builtin.cons_bytearray(0x58, builtin.cons_bytearray(n, #""))
+  } else {
+    builtin.cons_bytearray(
+      0x59,
+      builtin.cons_bytearray(n / 256, builtin.cons_bytearray(n % 256, #"")),
+    )
+  }
+}
+
+fn bstr(b: ByteArray) -> ByteArray {
+  builtin.append_bytearray(bytes_head(builtin.length_of_bytearray(b)), b)
+}
+
+/// The COSE `Sig_structure` a CIP-8 / CIP-30 `signData` signature covers:
+/// `["Signature1", protected, h'', payload]`.
+pub fn sig_structure(protected: ByteArray, payload: ByteArray) -> ByteArray {
+  // 0x84: an array of 4; 0x6a "Signature1": a text of 10.
+  #"846a5369676e617475726531"
+    |> builtin.append_bytearray(bstr(protected))
+    |> builtin.append_bytearray(#"40")
+    |> builtin.append_bytearray(bstr(payload))
+}
+
+/// The mandate covers this payment: signed by the owner's key, for this
+/// account, at least this outflow, all of it to the mandate's payee, within
+/// its deadline, and spending its named output when it is single-use.
+pub fn mandate_covers(
+  self: Transaction,
+  wallet: Credential,
+  owner: VerificationKeyHash,
+  outflow: Int,
+  mandate: Mandate,
+  protected: ByteArray,
+  key: VerificationKey,
+  signature: Signature,
+) -> Bool {
+  let in_time = when self.validity_range.upper_bound.bound_type is {
+    Finite(t) -> t <= mandate.until
+    _ -> False
+  }
+  let single_use_ok = when mandate.single_use is {
+    None -> True
+    Some(ref) -> list.any(self.inputs, fn(i) { i.output_reference == ref })
+  }
+  and {
+    wallet == Script(mandate.account),
+    blake2b_224(key) == owner,
+    outflow <= mandate.max,
+    paid_to_approved(self.outputs, [mandate.payee]) >= outflow,
+    in_time,
+    single_use_ok,
+    verify_ed25519_signature(
+      key,
+      sig_structure(protected, cbor.serialise(mandate)),
+      signature,
+    ),
+  }
+}
+
 /// `cosign_above`: a payment above `threshold` also carries the owner's
-/// signature.
+/// signature, or a mandate the owner signed beforehand that covers it.
 pub fn cosigned_when_above(
   self: Transaction,
   wallet: Credential,
   wallet_token_name: AssetName,
   threshold: Lovelace,
   owner: VerificationKeyHash,
+  redeemer: CosignRedeemer,
 ) -> Bool {
-  wallet_outflow(self, wallet, wallet_token_name) <= threshold || list.has(
-    self.extra_signatories,
-    owner,
-  )
+  let outflow = wallet_outflow(self, wallet, wallet_token_name)
+  outflow <= threshold || list.has(self.extra_signatories, owner) || when
+    redeemer
+  is {
+    OwnerSigns -> False
+    WithMandate { mandate, protected, key, signature } ->
+      mandate_covers(
+        self,
+        wallet,
+        owner,
+        outflow,
+        mandate,
+        protected,
+        key,
+        signature,
+      )
+  }
 }

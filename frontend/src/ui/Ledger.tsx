@@ -114,6 +114,7 @@ export function Ledger({
                 </div>
                 {p.memo && <p className="memo-line">“{p.memo}”</p>}
                 {p.cosigned && <span className="cosigned">✓ {t('ledger.cosigned')}</span>}
+                {p.byMandate && <span className="cosigned">✓ {t('ledger.byMandate')}</span>}
                 {p.status === 'refused' && (
                   <p className="why">
                     <b>{p.rule ? t(RULE[p.rule] ?? 'why.ledger') : t('why.ledger')}.</b> {why}

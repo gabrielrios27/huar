@@ -57,9 +57,10 @@ What you can do in it:
 
 1. **Issue an account** (three signatures): a rulebook naming the agent as the only operator; the account with its rules; and a first deposit. The rules are a weekly cap, a fee cap per payment, the payees the agent may pay, and an amount above which you must co-sign. Each rule is a staking script with a 2 ADA deposit, returned on close.
 2. **Pay as the agent** from the agent console. The agent is a key generated in your browser and stored in its local storage: a throwaway Preprod key, never use it for real funds. The console tells you beforehand what the chain will do, and lets you send a payment that breaks a rule anyway, so you can watch the chain refuse it. Every attempt lands in the ledger, paid or refused, with the rule that decided it. Payments the agent made from elsewhere (an agent running outside the browser, or before the account was restored here) are read back from the chain into the ledger; refused attempts are never submitted, so only the browser that made them lists them. A payment can carry a concept or an invoice number: it goes on chain as a CIP-20 message (metadata label 674), so the ledger, its CSV and any explorer show what each payment was for. The ledger downloads as CSV, one row per attempt with its transaction link, for whoever reconciles the account. A payment above your co-sign amount asks your wallet for a second signature.
-3. **Deposit** more at any time, and send the agent ADA for its fees when it runs low.
-4. **Close the account** at any moment: you get everything back, the rules are deregistered, and the agent returns its leftover fee ADA.
-5. **Export the account file** for an agent that runs outside the browser, or to keep: if this browser's storage is cleared, **restore** the account from that file to see it, deposit and close it. The agent key is not in the file; paste its words back to pay from the browser again.
+3. **Sign a mandate** so the agent can pay above your co-sign amount while you are away: to one payee, up to an amount per payment, until a deadline, or for one payment only. Your wallet signs it once (CIP-30 `signData`), and `cosign_above` checks that signature on chain on every payment that uses it ([`spec/huar.md`](spec/huar.md) §5.2).
+4. **Deposit** more at any time, and send the agent ADA for its fees when it runs low.
+5. **Close the account** at any moment: you get everything back, the rules are deregistered, and the agent returns its leftover fee ADA.
+6. **Export the account file** for an agent that runs outside the browser, or to keep: if this browser's storage is cleared, **restore** the account from that file to see it, deposit and close it. The agent key is not in the file; paste its words back to pay from the browser again.
 
 ### A live account on Preprod
 
@@ -88,7 +89,7 @@ What the ledger enforces, whatever the app or the agent does (the full list is i
 - In a week, at most the cap leaves the account; the fee of each payment is capped.
 - What leaves the account must reach approved payees, at exactly the address approved (stake part included), and the agent cannot move native tokens out of it, so a stolen agent key cannot pay itself.
 - No value leaves a payment outside its outputs: no treasury donation, governance deposit or registration deposit whose refund could go elsewhere.
-- Above the co-sign amount, the owner's signature is required.
+- Above the co-sign amount, the owner's signature is required, or a mandate the owner signed beforehand: the script checks the Ed25519 signature over the mandate's CBOR, which it rebuilds itself, so a mandate cannot be edited, moved to another account or payee, raised, or used after its deadline.
 - Closing returns every asset to the owner.
 
 **Send funds with Deposit, never straight to the account address.** An output at that address without the account token is not part of the account, and the wallet script never spends it: ADA sent there directly is locked for good (the library's own tests say so). The app says this next to the address and warns if it finds any.
