@@ -30,12 +30,13 @@ export function AddrLink({ address, label }: { address: string; label?: string }
   )
 }
 
-export function Copy({ text, label }: { text: string; label: string }) {
+/** Copies `text`. With `visible`, the label is written on the button, not only announced. */
+export function Copy({ text, label, visible, done: doneLabel }: { text: string; label: string; visible?: boolean; done?: string }) {
   const [done, setDone] = useState(false)
   return (
     <button
       type="button"
-      className="copy"
+      className={visible ? 'btn ghost small copy-wide' : 'copy'}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text)
@@ -45,10 +46,11 @@ export function Copy({ text, label }: { text: string; label: string }) {
           // no clipboard (permission denied, insecure context): nothing to confirm
         }
       }}
-      aria-label={label}
-      title={label}
+      aria-label={visible ? undefined : label}
+      title={visible ? undefined : label}
     >
       {done ? <IconCheck /> : <IconCopy />}
+      {visible && <span aria-live="polite">{done && doneLabel ? doneLabel : label}</span>}
     </button>
   )
 }

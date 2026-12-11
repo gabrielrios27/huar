@@ -96,6 +96,8 @@ export function saveRecord(r: AccountRecord): boolean {
   if (cur && cur.createdAt > r.createdAt) return false
   const forgotten = Number(localStorage.getItem(forgotKey(r.ownerKeyHash)) ?? 0)
   if (r.createdAt <= forgotten) return false
+  // A tab still showing an account the owner switched away from does not bring it back.
+  if (loadParked(r.ownerKeyHash).some((p) => sameAccount(p.record, r))) return false
   localStorage.setItem(key(r.ownerKeyHash), JSON.stringify(r))
   return true
 }
@@ -133,4 +135,41 @@ export function archivedTwin(r: AccountRecord): AccountRecord | null {
   } catch {
     return null
   }
+}
+
+// ------------------------------------------------------------
+// Several accounts per owner: one in view, the others parked.
+// ------------------------------------------------------------
+
+const parkedKey = (ownerKeyHash: string) => `huar:v1:parked:${ownerKeyHash}`
+
+/** An open account the owner switched away from, with the serial to show it by. */
+export type Parked = { record: AccountRecord; serial: string }
+
+const sameAccount = (a: AccountRecord, b: AccountRecord) =>
+  !!a.accountSeed && a.accountSeed.txHash === b.accountSeed?.txHash && a.accountSeed.outputIndex === b.accountSeed?.outputIndex
+
+export function loadParked(ownerKeyHash: string): Parked[] {
+  try {
+    const raw = localStorage.getItem(parkedKey(ownerKeyHash))
+    return raw ? (JSON.parse(raw) as Parked[]) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Puts the account in view away and brings `next` (a parked account, or none to
+ * issue a new one) into view. Only an open account is parked: a draft has no
+ * money on chain to come back to. Returns the record now in view.
+ */
+export function switchAccount(ownerKeyHash: string, current: Parked | null, next: Parked | null): AccountRecord | null {
+  let list = loadParked(ownerKeyHash)
+  if (next) list = list.filter((p) => !sameAccount(p.record, next.record))
+  if (current && current.record.status === 'open') list = [...list.filter((p) => !sameAccount(p.record, current.record)), current]
+  localStorage.setItem(parkedKey(ownerKeyHash), JSON.stringify(list))
+  localStorage.removeItem(forgotKey(ownerKeyHash))
+  if (next) localStorage.setItem(key(ownerKeyHash), JSON.stringify(next.record))
+  else localStorage.removeItem(key(ownerKeyHash))
+  return next?.record ?? null
 }

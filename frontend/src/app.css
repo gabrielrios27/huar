@@ -1976,3 +1976,58 @@ button.linkish {
   outline: 2px solid var(--act);
   outline-offset: 2px;
 }
+
+/* Several accounts: a row of serials above the desk. */
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  margin: 0 0 1rem;
+}
+.accounts > .caps {
+  margin-right: 0.35rem;
+}
+.account-chip {
+  font: inherit;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+}
+button.account-chip {
+  cursor: pointer;
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+button.account-chip:hover:not(:disabled) {
+  border-color: var(--act);
+  background: var(--act-tint);
+}
+button.account-chip:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}
+.account-chip.is-current {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.account-chip.is-new {
+  border-style: dashed;
+  color: var(--act);
+}
+
+.copy-wide {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.copy-wide svg {
+  width: 14px;
+  height: 14px;
+}
