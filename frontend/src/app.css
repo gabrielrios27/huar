@@ -1287,3 +1287,23 @@
 .agent-words input[aria-invalid] {
   border-color: var(--refuse);
 }
+
+/* ---------- ledger: CSV export ---------- */
+
+.count .linkbtn {
+  margin-left: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--act);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.count .linkbtn:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}

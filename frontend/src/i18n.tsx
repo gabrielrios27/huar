@@ -148,6 +148,8 @@ const en = {
   'why.interrupted': 'The page was closed before this payment was confirmed; it never reached the chain.',
 
   'ledger.title': 'Ledger',
+  'ledger.csv': 'CSV',
+  'ledger.csv.label': 'Download the ledger as CSV',
   'ledger.entries': '{n} entries',
   'ledger.entry': '1 entry',
   'ledger.empty': 'No payments yet. Use the agent console to make the first one: every attempt lands here, paid or refused, with the rule that decided it.',
@@ -343,6 +345,8 @@ const es: Record<Key, string> = {
   'why.interrupted': 'La página se cerró antes de confirmar este pago; nunca llegó a la cadena.',
 
   'ledger.title': 'Libro',
+  'ledger.csv': 'CSV',
+  'ledger.csv.label': 'Descargar el libro en CSV',
   'ledger.entries': '{n} movimientos',
   'ledger.entry': '1 movimiento',
   'ledger.empty': 'Todavía no hay pagos. Usa la consola del agente para hacer el primero: cada intento queda aquí, pagado o rechazado, con la regla que decidió.',

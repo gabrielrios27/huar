@@ -117,7 +117,11 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
 }
 
 export function download(name: string, data: unknown): void {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }))
+  downloadText(name, JSON.stringify(data, null, 2) + '\n', 'application/json')
+}
+
+export function downloadText(name: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }))
   const a = document.createElement('a')
   a.href = url
   a.download = name

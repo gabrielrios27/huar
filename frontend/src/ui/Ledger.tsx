@@ -1,4 +1,7 @@
+import { downloadText } from '../chain/export'
 import { fmtAda } from '../chain/huar'
+import { ledgerCsv } from '../chain/ledgerCsv'
+import { txUrl } from '../chain/provider'
 import type { Payment } from '../chain/store'
 import { useI18n, type Key } from '../i18n'
 import { short, TxLink } from './parts'
@@ -14,6 +17,9 @@ const RULE: Record<string, Key> = {
   notsent: 'why.notsent',
 }
 
+// A byte-order mark, so spreadsheets read the CSV as UTF-8 (the serials carry a "·").
+const BOM = String.fromCharCode(0xfeff)
+
 // Labels saved before they were stored as keys.
 const LEGACY: Record<string, Key> = {
   'Demo supplier': 'console.supplier',
@@ -27,11 +33,14 @@ export function Ledger({
   cap,
   specimen,
   beforeIssue,
+  exportName,
 }: {
   payments: Payment[]
   cap: bigint
   specimen?: boolean
   beforeIssue?: boolean
+  /** File name for the CSV export; no export button without it. */
+  exportName?: string
 }) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
@@ -46,6 +55,16 @@ export function Ledger({
         </h2>
         <span className="muted count">
           {specimen ? t('specimen') : payments.length === 1 ? t('ledger.entry') : t('ledger.entries', { n: payments.length })}
+          {exportName && payments.length > 0 && (
+            <button
+              type="button"
+              className="linkbtn"
+              aria-label={t('ledger.csv.label')}
+              onClick={() => downloadText(`${exportName}.csv`, BOM + ledgerCsv(payments, txUrl, label), 'text/csv;charset=utf-8')}
+            >
+              {t('ledger.csv')}
+            </button>
+          )}
         </span>
       </header>
       {list.length === 0 ? (
