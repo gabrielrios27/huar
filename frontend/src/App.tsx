@@ -1272,7 +1272,7 @@ function Open({
         </div>
       </section>
 
-      <Ledger payments={record.payments} cap={cap} />
+      <Ledger payments={record.payments} cap={cap} exportName={`huar-${serial}-ledger`} />
     </>
   )
 }
@@ -1319,7 +1319,7 @@ function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: (
           {t('note.cancelled')}
         </span>
       </section>
-      <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} />
+      <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} exportName="huar-ledger" />
     </>
   )
 }
