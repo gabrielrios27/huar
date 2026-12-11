@@ -136,6 +136,8 @@ const CODES: Record<string, Key> = {
   NO_RULEBOOK: 'err.noRulebook',
   ACCOUNT_NOT_YET: 'err.accountNotYet',
   ACCOUNT_GONE: 'err.accountGone',
+  PROVIDER_LIMIT: 'err.providerLimit',
+  PROVIDER_DOWN: 'err.providerDown',
   NO_FUNDS: 'err.noFunds',
   WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
@@ -219,7 +221,7 @@ export default function App() {
         .then((b) => live && setTip(Number((b as { height?: number }).height ?? 0) || null))
         .catch(() => undefined)
     read()
-    const tm = setInterval(read, 20_000)
+    const tm = setInterval(() => document.hidden || read(), 60_000)
     const c = setInterval(() => setNow(Date.now()), 15_000)
     return () => {
       live = false
@@ -308,7 +310,7 @@ export default function App() {
   useEffect(() => {
     if (!owner) return
     refresh(record, owner)
-    const tm = setInterval(() => refresh(record, owner), 25_000)
+    const tm = setInterval(() => document.hidden || refresh(record, owner), 25_000)
     return () => clearInterval(tm)
   }, [owner, record, refresh])
 
