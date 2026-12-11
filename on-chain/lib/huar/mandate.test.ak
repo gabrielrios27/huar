@@ -99,6 +99,79 @@ test outflow_ignores_stray_outputs_without_the_account_token() {
 
 // ---------------------------------------------------------- payee_allow_list
 
+const usd = #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+/// The account also holds `units` of a stablecoin.
+fn with_tokens(output: Output, units: Int) -> Output {
+  Output {
+    ..output,
+    value: assets.merge(output.value, assets.from_asset(usd, "USDM", units)),
+  }
+}
+
+fn tokens_to(key: ByteArray, units: Int) -> Output {
+  with_tokens(to_key(key, 2 * ada), units)
+}
+
+test stolen_operator_key_cannot_take_the_accounts_tokens() fail {
+  // The lovelace never moves, so the outflow is zero: only the token check
+  // stops this.
+  payee_ok(
+    Transaction {
+      ..placeholder,
+      inputs: [
+        spent(with_tokens(account(60 * ada), 500), 0),
+        spent(to_key(operator, 10 * ada), 1),
+      ],
+      outputs: [account(60 * ada), tokens_to(thief, 500)],
+    },
+  )
+}
+
+test the_accounts_tokens_cannot_go_to_an_approved_payee_either() fail {
+  payee_ok(
+    Transaction {
+      ..placeholder,
+      inputs: [
+        spent(with_tokens(account(60 * ada), 500), 0),
+        spent(to_key(operator, 10 * ada), 1),
+      ],
+      outputs: [
+        with_tokens(account(55 * ada), 400),
+        to_key(supplier, 5 * ada),
+        tokens_to(supplier, 100),
+      ],
+    },
+  )
+}
+
+test an_account_with_tokens_still_pays_in_ada() {
+  payee_ok(
+    Transaction {
+      ..placeholder,
+      inputs: [
+        spent(with_tokens(account(60 * ada), 500), 0),
+        spent(to_key(operator, 10 * ada), 1),
+      ],
+      outputs: [
+        with_tokens(account(55 * ada), 500),
+        to_key(supplier, 5 * ada),
+        to_key(operator, 9_800_000),
+      ],
+    },
+  )
+}
+
+test depositing_tokens_is_fine() {
+  payee_ok(
+    Transaction {
+      ..placeholder,
+      inputs: [spent(account(60 * ada), 0), spent(tokens_to(operator, 50), 1)],
+      outputs: [with_tokens(account(60 * ada), 50)],
+    },
+  )
+}
+
 test pays_an_approved_payee() {
   payee_ok(
     payment(

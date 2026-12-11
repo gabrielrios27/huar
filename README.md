@@ -74,7 +74,7 @@ Every account's scripts are parameterized by its owner, its agent and its rules,
 
 A 17 ADA payment that would have taken the week to 22 of 20 ADA was refused when the transaction was evaluated: the evaluator reported that the script `ecab3c1e…` failed. A refused payment is never submitted, so it has no transaction on chain.
 
-A second account, issued with all four rules (only to the demo supplier; co-sign above 10 ADA), was used to check the payee rule: a 2 ADA payment to the supplier [went through](https://preprod.cexplorer.io/tx/6f61a640ec32f2b5c692f91e7fde60b957c5224e75562bc0996c7f6e64125988) and a 2 ADA payment to an address not on the list was refused at evaluation by `payee_allow_list` (script `d59bc178…`). It was then closed. Its rulebook and account: [`080f07bd…`](https://preprod.cexplorer.io/tx/080f07bd5373246a70a31c599af23491bca785b071b938bc1e87386ff3b10789), [`8e6abdf3…`](https://preprod.cexplorer.io/tx/8e6abdf3d0a828a27e52c657f8cb75805eb840c15d126e1afb1dfe7d109b0506).
+A second account, issued with all four rules (only to the demo supplier; co-sign above 10 ADA), was used to check the payee rule: a 2 ADA payment to the supplier [went through](https://preprod.cexplorer.io/tx/6f61a640ec32f2b5c692f91e7fde60b957c5224e75562bc0996c7f6e64125988) and a 2 ADA payment to an address not on the list was refused at evaluation by `payee_allow_list` (script `d59bc178…`, the version before the native-token check was added). It was then closed. Its rulebook and account: [`080f07bd…`](https://preprod.cexplorer.io/tx/080f07bd5373246a70a31c599af23491bca785b071b938bc1e87386ff3b10789), [`8e6abdf3…`](https://preprod.cexplorer.io/tx/8e6abdf3d0a828a27e52c657f8cb75805eb840c15d126e1afb1dfe7d109b0506).
 
 ### Security model
 
@@ -82,7 +82,7 @@ What the ledger enforces, whatever the app or the agent does (the full list is i
 
 - Only the agent named in the rulebook can start a payment, and only the owner can change the rules or close the account.
 - In a week, at most the cap leaves the account; the fee of each payment is capped.
-- What leaves the account must reach approved payees, so a stolen agent key cannot pay itself.
+- What leaves the account must reach approved payees, and the agent cannot move native tokens out of it, so a stolen agent key cannot pay itself.
 - Above the co-sign amount, the owner's signature is required.
 - Closing returns every asset to the owner.
 
@@ -100,10 +100,10 @@ The `on-chain/` directory contains the smart contract logic written in Aiken.
 
 Besides the generated gift card example, it holds Huar's two spender scripts, written by us and specified in [`spec/huar.md`](spec/huar.md) §5:
 
-- `validators/payee_allow_list.ak`: whatever the account pays out must reach approved payees. A stolen operator key cannot pay itself.
+- `validators/payee_allow_list.ak`: whatever the account pays out must reach approved payees, and no native token leaves it. A stolen operator key cannot pay itself or take the account's tokens.
 - `validators/cosign_above.ak`: a payment above a threshold also needs the owner's signature.
 
-Their logic lives in `lib/huar/mandate.ak`, and `lib/huar/mandate.test.ak` holds the unit and property-based tests: the stolen-key, split-payment and two-account double-satisfaction attacks all fail. The off-chain side applies their parameters in `off-chain/src/mandate.ts`.
+Their logic lives in `lib/huar/mandate.ak`, and `lib/huar/mandate.test.ak` holds the unit and property-based tests: the stolen-key, token-theft, split-payment and two-account double-satisfaction attacks all fail. The off-chain side applies their parameters in `off-chain/src/mandate.ts`.
 
 ```bash
 just build-on-chain

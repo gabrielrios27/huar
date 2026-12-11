@@ -71,7 +71,8 @@ funds to itself (up to the period cap).
 **Rule:** let `D` be the lovelace the wallet loses in the transaction (input
 minus continuation, at the wallet's payment credential) and `A` the lovelace
 paid to outputs whose payment credential is in the allow-list. The script
-approves only if `A >= D`.
+approves only if `A >= D`, no native token leaves the wallet, and no other
+script-locked input is spent in the same transaction.
 
 Why this is enough: outputs to other addresses (the operator's change) can only
 be funded by the operator's own inputs. If the operator pays an approved payee
@@ -79,8 +80,13 @@ with its own money and takes the same amount from the wallet, the payee was
 still paid in full and the operator gains nothing.
 
 Parameters: wallet credential, wallet NFT name, allowed payment credentials.
-Native tokens: out of scope for the first version (the account holds ADA). If
-the account holds tokens, add the library's `asset_allow_list`.
+Native tokens: the operator pays in ADA only. Every token on the wallet's
+inputs must still be on its continuation, so tokens can be deposited but only
+the owner takes them out (on close). Without this check, a payment whose
+lovelace outflow is zero could move the account's tokens to anyone.
+
+Other script inputs: refused, so one transaction cannot spend two accounts that
+approve the same payee and count one payee output for both.
 
 ### 5.2 `cosign_above`
 
@@ -105,6 +111,8 @@ key hash.
 | Attack | Expected result |
 |---|---|
 | Operator key stolen; attacker pays itself | Rejected by `payee_allow_list` |
+| Operator key stolen; attacker takes the account's native tokens | Rejected by `payee_allow_list`: no token leaves the wallet in a payment |
+| One payee output counted for two accounts in one transaction | Rejected by `payee_allow_list`: no other script inputs |
 | Operator drains the account through many small payments | Stopped at the period cap |
 | Operator pays an approved payee with a huge amount | Above `threshold`: needs the owner; always capped per period |
 | Operator burns funds through the fee | Capped by `fee_cap` |

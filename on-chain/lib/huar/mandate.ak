@@ -71,8 +71,30 @@ pub fn no_other_script_inputs(self: Transaction, wallet: Credential) -> Bool {
   )
 }
 
-/// `payee_allow_list`: whatever the wallet loses reaches approved payees, and
-/// no other script's funds share the transaction.
+/// No native token leaves the wallet. The mandate is about lovelace: without
+/// this, an account that also holds tokens could lose them to a stolen
+/// operator key in a payment whose lovelace outflow is zero.
+pub fn no_tokens_leave(
+  self: Transaction,
+  wallet: Credential,
+  wallet_token_name: AssetName,
+) -> Bool {
+  let input = sum_at_credential(
+    list.map(self.inputs, fn(i) { i.output }),
+    wallet,
+    wallet_token_name,
+  )
+  let output = sum_at_credential(self.outputs, wallet, wallet_token_name)
+  assets.merge(
+    assets.without_lovelace(output),
+    assets.negate(assets.without_lovelace(input)),
+  )
+    |> assets.flatten
+    |> list.all(fn(entry) { entry.3rd >= 0 })
+}
+
+/// `payee_allow_list`: whatever the wallet loses reaches approved payees, no
+/// native token leaves it, and no other script's funds share the transaction.
 ///
 /// Outputs to other addresses (the operator's change) can only be funded by
 /// the operator's own inputs, so they never carry the wallet's money away:
@@ -84,9 +106,11 @@ pub fn outflow_reaches_approved(
   approved: List<Credential>,
 ) -> Bool {
   let outflow = wallet_outflow(self, wallet, wallet_token_name)
-  no_other_script_inputs(self, wallet) && (
-    outflow <= 0 || paid_to_approved(self.outputs, approved) >= outflow
-  )
+  no_other_script_inputs(self, wallet) && no_tokens_leave(
+    self,
+    wallet,
+    wallet_token_name,
+  ) && ( outflow <= 0 || paid_to_approved(self.outputs, approved) >= outflow )
 }
 
 /// A usable co-sign threshold: zero or more lovelace.
