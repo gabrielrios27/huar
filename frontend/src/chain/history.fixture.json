@@ -1,0 +1,53 @@
+{
+ "tx_hash": "e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8",
+ "tx_timestamp": 1796938847,
+ "inputs": [
+  {
+   "payment_addr": {
+    "bech32": "addr_test1qpm43vwvzu0u0nrs8dm9gyh9n48y0z3yxl4t078963ejl0g2lawv6xqyxu9r4zxy0ztat76y99tuw2rj4g2x4xkkcaqqu5z7mr"
+   },
+   "value": "12000000",
+   "asset_list": []
+  },
+  {
+   "payment_addr": {
+    "bech32": "addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk"
+   },
+   "value": "61500000",
+   "asset_list": [
+    {
+     "policy_id": "815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64",
+     "asset_name": "4855415241434354"
+    }
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "payment_addr": {
+    "bech32": "addr_test1qpm43vwvzu0u0nrs8dm9gyh9n48y0z3yxl4t078963ejl0g2lawv6xqyxu9r4zxy0ztat76y99tuw2rj4g2x4xkkcaqqu5z7mr"
+   },
+   "value": "11271023",
+   "asset_list": []
+  },
+  {
+   "payment_addr": {
+    "bech32": "addr_test1qprezv7kgklakmhczupuagy5yk3qmdukrejy4ezp3gaz53s9fg5r6csar89nu2lqnasygfzc3ex8kdgp3s9r42cf884qhk03dc"
+   },
+   "value": "5000000",
+   "asset_list": []
+  },
+  {
+   "payment_addr": {
+    "bech32": "addr_test1wzq4zshd67ern467tkwpschxdn3svd6ljkryeg2v2vy96eqqccluk"
+   },
+   "value": "56500000",
+   "asset_list": [
+    {
+     "policy_id": "815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64",
+     "asset_name": "4855415241434354"
+    }
+   ]
+  }
+ ]
+}
