@@ -419,3 +419,72 @@ test another_signer_is_not_the_owner() fail {
 test threshold_cannot_be_negative() {
   !cosign_params_valid(-1)
 }
+
+// ------------------------------------------------------- properties, by fuzzing
+
+test any_outflow_at_or_below_the_threshold_needs_only_the_operator(
+  paid via fuzz.int_between(0, 10_000_000),
+) {
+  cosign_ok(payment(60 * ada, 60 * ada - paid, 0, [to_key(supplier, paid)]))
+}
+
+test any_outflow_above_the_threshold_without_the_owner_fails(
+  paid via fuzz.int_between(10_000_001, 59_000_000),
+) fail {
+  cosign_ok(
+    Transaction {
+      ..payment(60 * ada, 60 * ada - paid, 0, [to_key(supplier, paid)]),
+      extra_signatories: [operator],
+    },
+  )
+}
+
+test any_outflow_above_the_threshold_with_the_owner_passes(
+  paid via fuzz.int_between(10_000_001, 59_000_000),
+) {
+  cosign_ok(
+    Transaction {
+      ..payment(60 * ada, 60 * ada - paid, 0, [to_key(supplier, paid)]),
+      extra_signatories: [operator, owner],
+    },
+  )
+}
+
+test any_other_stake_key_on_the_payees_payment_key_is_not_the_payee(
+  stake via fuzz.bytearray_fixed(28),
+) fail {
+  // The approved address has no stake part; any stake key makes it another address.
+  let franken = Address {
+    payment_credential: VerificationKey(supplier),
+    stake_credential: Some(Inline(VerificationKey(stake))),
+  }
+  payee_ok(
+    payment(
+      60 * ada,
+      55 * ada,
+      0,
+      [Output { ..to_key(supplier, 5 * ada), address: franken }],
+    ),
+  )
+}
+
+test any_token_amount_leaving_the_account_fails(
+  units via fuzz.int_between(1, 1_000_000),
+) fail {
+  // The account holds 1_000_000 units; any amount of them leaving is refused,
+  // even with the lovelace paid in full to the supplier.
+  payee_ok(
+    Transaction {
+      ..placeholder,
+      inputs: [
+        spent(with_tokens(account(60 * ada), 1_000_000), 0),
+        spent(to_key(operator, 10 * ada), 1),
+      ],
+      outputs: [
+        with_tokens(account(55 * ada), 1_000_000 - units),
+        to_key(supplier, 5 * ada),
+        tokens_to(operator, units),
+      ],
+    },
+  )
+}
