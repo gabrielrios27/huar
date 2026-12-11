@@ -130,14 +130,18 @@ hold:
 
 1. `blake2b_224(key)` is the owner's key hash.
 2. `signature` is a valid Ed25519 signature by `key` of the COSE
-   `Sig_structure` `["Signature1", protected, h'', serialise(mandate)]`: the
-   payload signed is the mandate's Plutus data CBOR, the one the script
-   computes. `protected` is the wallet's protected header, passed as is.
-3. `mandate.account` is this wallet's script hash.
-4. `D <= mandate.max`, and the outputs at `mandate.payee` hold at least `D`.
-5. The transaction's validity range has a finite upper bound at or before
+   `Sig_structure` `["Signature1", protected, h'', payload]`, where `payload`
+   is the text `huar-mandate-v1:` followed by the mandate's Plutus data CBOR,
+   which the script computes itself. `protected` is the wallet's protected
+   header, passed as is. The tag keeps a mandate signature apart from any
+   other message the owner signs (a login, another protocol's order).
+3. No other script's inputs are in the transaction: one payee output cannot
+   satisfy the mandates of two accounts at once.
+4. `mandate.account` is this wallet's script hash.
+5. `D <= mandate.max`, and the outputs at `mandate.payee` hold at least `D`.
+6. The transaction's validity range has a finite upper bound at or before
    `mandate.until`.
-6. If `mandate.single_use` is `Some(ref)`, the transaction spends `ref`. Naming the
+7. If `mandate.single_use` is `Some(ref)`, the transaction spends `ref`. Naming the
    account's current output makes the mandate single-use: the payment spends
    that output, so no later transaction can.
 
@@ -178,6 +182,8 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | Operator reuses a mandate for another payee, a larger amount or after its deadline | Rejected by `cosign_above`: the signed mandate fixes all three |
 | Operator uses a mandate signed for another account of the same owner | Rejected by `cosign_above`: the mandate names the account's script hash |
 | Operator edits a mandate's fields | Rejected by `cosign_above`: the signature covers the mandate's CBOR, which the script computes itself |
+| Operator spends two accounts with mandates to the same payee in one transaction, paying one output for both | Rejected by `cosign_above`: no other script inputs with a mandate |
+| A site asks the owner to `signData` a mandate disguised as something else | The payload starts with the readable tag `huar-mandate-v1:`; without it the signature is not a mandate |
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
 
 ## 8. Known limits

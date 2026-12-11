@@ -29,18 +29,22 @@ const ada = 1_000_000
 const until = 1_797_000_000_000
 
 /// blake2b_224 of `key`: the owner who signed.
-const owner = #"39b7ab48e88ca780c36306aa623467239eebe68bd4431c05fdc79804"
+const owner = #"940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a"
 
-const key = #"af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49"
+const key = #"a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db15"
 
 const protected =
-  #"a30127045820af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49676164647265737358390039b7ab48e88ca780c36306aa623467239eebe68bd4431c05fdc798045f473da92f801f38cc2086a58b3f57147993bad5fb63c8799de8b371"
+  #"a30127045820a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db156761646472657373583900940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a74017cdd9d61c0b0b4507f11b72b9e6084d321f0aa5bc99f129b686e"
 
 const sig_reusable =
-  #"6c7a8c4055d7468300d4bef2b001aedba10295aa42f183591160b3a219b8c1929392760ee07e1de846bb604ce99463772b4403d381099eb41470d1007e6ffa0d"
+  #"310a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07"
 
 const sig_single_use =
-  #"88290a1ec4231377f48168e7612b6965e3c324705c59926df94191478a7198439c421c70e67dab0edd5008e1b27882d05201d2459be17ec5411dd215c5fa1000"
+  #"adb6c9be83bf7dfea096d19d84e4ee0cec4210e146ce5970bf9d3aec582fb92e8687f78409d444df30eecfc692cacf25001657042083fc55f15d703647241704"
+
+/// The same key's signature of the mandate's CBOR without the tag.
+const sig_untagged =
+  #"63893cad5db70a7c8358db68e53940a5d8382a9907ab19c898d91f076a231878f8077c4c5cba4b95953791f7caba9f63efd29a20056a75639ff6ecdc4e8a5c00"
 
 const first_ref =
   OutputReference {
@@ -211,7 +215,7 @@ test a_tampered_signature_is_refused() fail {
   ok(
     payment(15 * ada, supplier, until, first_ref),
     reusable(),
-    #"007a8c4055d7468300d4bef2b001aedba10295aa42f183591160b3a219b8c1929392760ee07e1de846bb604ce99463772b4403d381099eb41470d1007e6ffa0d",
+    #"000a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07",
   )
 }
 
@@ -239,4 +243,29 @@ test a_single_use_mandate_is_dead_once_its_output_is_gone() fail {
 
 test a_reusable_signature_does_not_make_a_single_use_mandate() fail {
   ok(payment(15 * ada, supplier, until, first_ref), single_use(), sig_reusable)
+}
+
+test a_signature_without_the_tag_is_not_a_mandate() fail {
+  // The owner's real signature of the bare mandate CBOR: a message that some
+  // other site could have asked for.
+  ok(payment(15 * ada, supplier, until, first_ref), reusable(), sig_untagged)
+}
+
+test one_payee_output_does_not_pay_two_accounts_mandates() fail {
+  // A second account's input in the same transaction.
+  let tx = payment(15 * ada, supplier, until, first_ref)
+  let other = Input {
+    output_reference: OutputReference { ..first_ref, output_index: 5 },
+    output: Output {
+      ..account(60 * ada),
+      address: from_script(
+        #"cccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      ),
+    },
+  }
+  ok(
+    Transaction { ..tx, inputs: [other, ..tx.inputs] },
+    reusable(),
+    sig_reusable,
+  )
 }

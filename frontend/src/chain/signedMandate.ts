@@ -36,8 +36,11 @@ export function mandateData(accountHash: string, m: Terms): Data {
   ])
 }
 
-/** What the owner's wallet signs: the mandate's CBOR, the bytes the script rebuilds. */
-export const mandatePayload = (accountHash: string, m: Terms): string => serializeData(mandateData(accountHash, m), 'Mesh')
+/** "huar-mandate-v1:" in hex: the tag `cosign_above` puts before the mandate's CBOR. */
+export const MANDATE_TAG_HEX = '687561722d6d616e646174652d76313a'
+
+/** What the owner's wallet signs: the tag, then the mandate's CBOR, the bytes the script rebuilds. */
+export const mandatePayload = (accountHash: string, m: Terms): string => MANDATE_TAG_HEX + serializeData(mandateData(accountHash, m), 'Mesh')
 
 /** `cosign_above`'s redeemer when a mandate stands in for the owner. */
 export function mandateRedeemer(accountHash: string, m: SignedMandate): Data {
