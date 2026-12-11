@@ -52,6 +52,12 @@ export type AccountRecord = {
   /** The first deposit rides in the mint (since 11 December 2026): no separate deposit step. */
   depositInMint?: boolean
   /**
+   * An issue built as one plan (MeshJS TxPlan): its transactions, signed in a
+   * row, in the order they are sent. Kept until the account is on chain, so a
+   * tab that closes midway sends the same transactions, never new ones.
+   */
+  planTxs?: { name: 'launch' | 'shelf' | 'mint'; txHash: string; tx: string }[]
+  /**
    * A step's transaction, saved the moment it is sent. If the tab closes before
    * it confirms, resuming waits for this one instead of sending a second (a
    * second mint would issue a second account and orphan the first).

@@ -1611,3 +1611,18 @@ button.linkish {
   padding: 0;
   font: inherit;
 }
+
+.ledger-note {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+/* Signed and waiting its turn: settled, not pulsing. */
+.ticket.is-queued .ticket-n {
+  border-color: var(--act);
+  color: var(--act);
+}
+.ticket.is-queued .ticket-state {
+  color: var(--ink-2);
+}

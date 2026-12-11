@@ -58,7 +58,7 @@ import { Rosette } from './ui/Rosette'
 import './app.css'
 
 type Step = 'launch' | 'shelf' | 'mint'
-type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
+type StepState = { phase: 'idle' | 'sign' | 'queued' | 'confirm' | 'done'; hash?: string }
 
 const STEPS: Step[] = ['launch', 'shelf', 'mint']
 
@@ -270,7 +270,7 @@ export default function App() {
       // here so it still happens if the tab was closed right after the close.
       if (r.status === 'closed' && o && fuel !== null && fuel >= 2n * ADA && !sweeping.current) {
         sweeping.current = true
-        sweepAgent(r, o.address)
+        task('task.sweep', 0, () => sweepAgent(r, o.address))
           .catch(() => null)
           .finally(() => {
             sweeping.current = false
@@ -385,7 +385,7 @@ export default function App() {
       setIssueError(friendly(e, t))
       setSteps((s) => {
         const next = { ...s }
-        for (const k of STEPS) if (next[k].phase === 'sign') next[k] = { phase: 'idle' }
+        for (const k of STEPS) if (next[k].phase === 'sign' || next[k].phase === 'queued') next[k] = { phase: 'idle' }
         return next
       })
     } finally {
@@ -1016,7 +1016,9 @@ function Issue({
                   <span className="ticket-state">
                     {st.phase === 'sign'
                       ? t('step.sign')
-                      : st.phase === 'confirm'
+                      : st.phase === 'queued'
+                        ? t('step.queued')
+                        : st.phase === 'confirm'
                         ? t('step.confirm')
                         : st.phase === 'done'
                           ? t('step.done')
@@ -1653,6 +1655,8 @@ function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: s
 // ============================================================
 
 function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: () => void }) {
+  // The closed account's number, as its payments carry it (HU-XXXX-XXXX·0001).
+  const closedSerial = record.payments[0]?.serial.split('·')[0]
   const { t } = useI18n()
   return (
     <>
@@ -1690,7 +1694,12 @@ function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: (
           {t('note.cancelled')}
         </span>
       </section>
-      <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} exportName="huar-ledger" />
+      <Ledger
+        payments={record.payments}
+        cap={BigInt(record.capLovelace)}
+        exportName={closedSerial ? `huar-${closedSerial}-ledger` : 'huar-ledger'}
+        note={record.payments.length > 0 ? t('ledger.closedNote', { serial: closedSerial ?? '' }) : undefined}
+      />
     </>
   )
 }

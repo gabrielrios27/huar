@@ -34,6 +34,7 @@ export function Ledger({
   specimen,
   beforeIssue,
   exportName,
+  note,
 }: {
   payments: Payment[]
   cap: bigint
@@ -41,6 +42,8 @@ export function Ledger({
   beforeIssue?: boolean
   /** File name for the CSV export; no export button without it. */
   exportName?: string
+  /** A line under the title: whose ledger this is, when it is not the open account's. */
+  note?: string
 }) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
@@ -67,6 +70,7 @@ export function Ledger({
           )}
         </span>
       </header>
+      {note && <p className="ledger-note">{note}</p>}
       {list.length === 0 ? (
         <p className="ledger-empty">{beforeIssue ? t('ledger.empty.issue') : t('ledger.empty')}</p>
       ) : (
