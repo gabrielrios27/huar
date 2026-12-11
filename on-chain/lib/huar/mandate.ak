@@ -7,7 +7,6 @@
 //// See spec/huar.md §5.
 
 use aiken/builtin
-use aiken/cbor
 use aiken/collection/list
 use aiken/crypto.{
   ScriptHash, Signature, VerificationKey, VerificationKeyHash, blake2b_224,
@@ -21,6 +20,7 @@ use contracts_library/smart_wallet/checks.{sum_at_credential}
 use contracts_library/smart_wallet/withdrawal_scripts/hidden_outflow_logic.{
   no_hidden_outflows,
 }
+use huar/legible
 
 /// The lovelace the wallet loses in `self` (negative on a net deposit).
 pub fn wallet_outflow(
@@ -184,18 +184,24 @@ pub fn sig_structure(protected: ByteArray, payload: ByteArray) -> ByteArray {
     |> builtin.append_bytearray(bstr(payload))
 }
 
-/// What the owner's wallet signs: a readable tag, then the mandate's CBOR.
-/// The tag keeps a mandate signature from being anything else, and anything
-/// else the owner signs from being a mandate.
-pub const mandate_tag = "huar-mandate-v1:"
-
+/// What the owner's wallet signs: the mandate as text a person can read
+/// (huar/legible), which this script writes itself from the mandate's fields.
+/// Its first line, "Huar mandate v1", keeps a mandate signature from being
+/// anything else, and anything else the owner signs from being a mandate.
 pub fn mandate_message(mandate: Mandate) -> ByteArray {
-  builtin.append_bytearray(mandate_tag, cbor.serialise(mandate))
+  legible.mandate_text(
+    mandate.account,
+    mandate.payee,
+    mandate.max,
+    mandate.until,
+    mandate.single_use,
+  )
 }
 
-/// The mandate covers this payment: signed by the owner's key, for this
-/// account, at least this outflow, all of it to the mandate's payee, within
-/// its deadline, and spending its named output when it is single-use.
+/// The mandate covers this payment: signed by the owner's key, over the text
+/// of this mandate, for this account, at least this outflow, all of it to the
+/// mandate's payee, within its deadline (a whole minute), and spending its
+/// named output when it is single-use.
 pub fn mandate_covers(
   self: Transaction,
   wallet: Credential,
@@ -222,6 +228,8 @@ pub fn mandate_covers(
     outflow <= mandate.max,
     paid_to_approved(self.outputs, [mandate.payee]) >= outflow,
     in_time,
+    // The text names the deadline to the minute: only a whole minute is exact.
+    mandate.until % 60000 == 0,
     single_use_ok,
     verify_ed25519_signature(
       key,

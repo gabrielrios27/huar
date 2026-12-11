@@ -1191,6 +1191,7 @@ function Open({
                   <dd>
                     {t('rule.cosign.d', { x: fmtAda(cosignAt) })}
                     <MandatePanel
+                      accountHash={scripts?.accountHash ?? null}
                       payees={approvedList}
                       labelOf={labelOf}
                       mandates={record.mandates ?? []}

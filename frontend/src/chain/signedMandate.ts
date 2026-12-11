@@ -5,6 +5,7 @@
 import { mConStr0, mConStr1, serializeData, type Data } from '@meshsdk/core'
 import { addressToData } from '@contracts-library/meshjs'
 
+import { mandateTextHex } from './legible'
 import type { Ref } from './store'
 
 export type SignedMandate = {
@@ -36,11 +37,14 @@ export function mandateData(accountHash: string, m: Terms): Data {
   ])
 }
 
-/** "huar-mandate-v1:" in hex: the tag `cosign_above` puts before the mandate's CBOR. */
-export const MANDATE_TAG_HEX = '687561722d6d616e646174652d76313a'
+/**
+ * What the owner's wallet signs: the mandate as text a person can read, which
+ * `cosign_above` writes again on-chain from the mandate's fields (legible.ts).
+ */
+export const mandatePayload = (accountHash: string, m: Terms): string => mandateTextHex(accountHash, m)
 
-/** What the owner's wallet signs: the tag, then the mandate's CBOR, the bytes the script rebuilds. */
-export const mandatePayload = (accountHash: string, m: Terms): string => MANDATE_TAG_HEX + serializeData(mandateData(accountHash, m), 'Mesh')
+/** The mandate's CBOR: the redeemer's first field, not what the owner signs. */
+export const mandateCbor = (accountHash: string, m: Terms): string => serializeData(mandateData(accountHash, m), 'Mesh')
 
 /** `cosign_above`'s redeemer when a mandate stands in for the owner. */
 export function mandateRedeemer(accountHash: string, m: SignedMandate): Data {
