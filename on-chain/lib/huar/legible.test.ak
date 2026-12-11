@@ -67,5 +67,6 @@ test the_whole_text() {
         output_index: 1,
       },
     ),
-  ) == "Huar mandate v1\nAccount: HU-8151-42ED (815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64)\nPay to: addr_test1qpm43vwvzu0u0nrs8dm9gyh9n48y0z3yxl4t078963ejl0g2lawv6xqyxu9r4zxy0ztat76y99tuw2rj4g2x4xkkcaqqu5z7mr\nUp to: 15 ADA per payment\nUntil: 2026-12-14 12:00 UTC\nUses: once, spending e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8#1\nYour agent may make these payments without asking you again."
+    None,
+  ) == "Huar mandate v1\nAccount: HU-8151-42ED (815142edd7b239d75e5d9c1862e66ce306375f95864ca14c53085d64)\nPay to: addr_test1qpm43vwvzu0u0nrs8dm9gyh9n48y0z3yxl4t078963ejl0g2lawv6xqyxu9r4zxy0ztat76y99tuw2rj4g2x4xkkcaqqu5z7mr\nUp to: 15 ADA per payment\nUntil: 2026-12-14 12:00 UTC\nUses: once, spending e97061596f56c3a93d6246e1efb7399b63d9921ead6090c2f3e44bb657ffbdc8#1\nRevocable: no, only by closing the account\nYour agent may make these payments without asking you again."
 }

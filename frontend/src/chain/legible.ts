@@ -6,7 +6,7 @@
 
 import type { Ref } from './store'
 
-export type LegibleTerms = { payee: string; max: string; until: number; singleUse?: Ref }
+export type LegibleTerms = { payee: string; max: string; until: number; singleUse?: Ref; revocable?: Ref }
 
 /** "15", "15.5" or "0.000001": lovelace as ADA, exactly. */
 export function adaText(lovelace: bigint): string {
@@ -34,6 +34,7 @@ export function mandateText(accountHash: string, m: LegibleTerms): string {
     `Up to: ${adaText(BigInt(m.max))} ADA per payment`,
     `Until: ${dateText(m.until)}`,
     `Uses: ${m.singleUse ? `once, spending ${m.singleUse.txHash.toLowerCase()}#${m.singleUse.outputIndex}` : 'any number, until the deadline'}`,
+    `Revocable: ${m.revocable ? `yes, by spending ${m.revocable.txHash.toLowerCase()}#${m.revocable.outputIndex}` : 'no, only by closing the account'}`,
     'Your agent may make these payments without asking you again.',
   ].join('\n')
 }

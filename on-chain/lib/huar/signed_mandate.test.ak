@@ -4,14 +4,14 @@
 //// these tests build, as the app writes it (frontend/src/chain/legible.ts).
 
 use aiken/interval
-use cardano/address.{Address, Script, VerificationKey, from_script}
+use cardano/address.{Address, Credential, Script, VerificationKey, from_script}
 use cardano/assets
 use cardano/transaction.{
   Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use huar/mandate.{
   Mandate, OwnerSigns, WithMandate, cosigned_when_above, mandate_covers,
-  sig_structure,
+  revocation_hash, sig_structure,
 }
 
 const wallet_hash = #"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -29,23 +29,26 @@ const ada = 1_000_000
 const until = 1_797_000_000_000
 
 /// blake2b_224 of `key`: the owner who signed.
-const owner = #"0aa09db6ee04154836833baac44697c620aede50ed5e20028600d97f"
+const owner = #"45ebacb23205df7b5bfca16934e8a9702dc2d6f6995c76c500c98f87"
 
-const key = #"5caa9167bc9d0619282d9b35c4f8c895cce85b2e4d6913e8f4696ae6abcdf190"
+const key = #"3638991b2a2e7516cab658ea4ddfa0e6d08e9f9086084e5508ee54b98330bbe3"
 
 const protected =
-  #"a301270458205caa9167bc9d0619282d9b35c4f8c895cce85b2e4d6913e8f4696ae6abcdf19067616464726573735839000aa09db6ee04154836833baac44697c620aede50ed5e20028600d97faf0b2543e04259c6d3038e718103ada9ca15257e75d18e5859b27490"
+  #"a301270458203638991b2a2e7516cab658ea4ddfa0e6d08e9f9086084e5508ee54b98330bbe3676164647265737358390045ebacb23205df7b5bfca16934e8a9702dc2d6f6995c76c500c98f87f1571a8ff4e13ad4d9c3a69fc753ba494511ad73422bb56737c39617"
 
 const sig_reusable =
-  #"3e41cd8397daa340561c1d9b78cd5ac30f6618bfd223e8a913da1d28ff9b23f232ccbfecaa4d72c0d20edba925ef3a5e851d84b0449bda7a8be06acd42322902"
+  #"bbb82a046e190286fa0898e3706179ae2fc5040e389b230975ed7b1e99890e77ce884c54da999e060091477f5da463ada6bef68a5e4e1a19148bba50bd85b60b"
 
 const sig_single_use =
-  #"9a2b43bc88f13ffb6165c6ed6b2f80c3045035c131d39b4f4a492bc6e46b35032aadbafdadbe3b30ac678a9cc345f44b042cb00f6b541a995029be6ef3ebb20b"
+  #"d803c9d2d95ae03929b9361a4f0324449f7096f25b4d3c1e9bf6f06551113f1f7b90176a83a4af7bb3ad75ac4b8c047194b7b327be1b3b52473a713be965e202"
 
 /// The same key's signature of the same mandate in the previous format (a tag,
 /// then its CBOR): bytes the owner could not read.
 const sig_cbor =
-  #"f995a2491e23417f3f01701d9d98d0662eba87aefe3cbd5e90ab896b9eea1a92320c5b5370be91ef7718f020eb66d7377fa639b49bc040e2215f82f73f78080d"
+  #"5d22e30cceaa681902ec99fd088156b44a5c66581ffbb2eb5091bf02e82d97d2c5f9f4d3bd389ddf34e9e8ffa3211c925c24e738e52e894ff036d39a684fff0f"
+
+const sig_revocable =
+  #"6bdd4d9a4ada9389b808dd1ae492bc19316915ca146b26d3f8d818480f5b1d5f01877b93bb03e4cf0b51fd93ac07309df3f580bbf930d144416c8d51ad760602"
 
 const first_ref =
   OutputReference {
@@ -67,11 +70,42 @@ fn reusable() {
     max: 20 * ada,
     until,
     single_use: None,
+    revocable: None,
   }
 }
 
 fn single_use() {
   Mandate { ..reusable(), single_use: Some(first_ref) }
+}
+
+const anchor_ref =
+  OutputReference {
+    transaction_id: #"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    output_index: 0,
+  }
+
+fn revocable() {
+  Mandate { ..reusable(), revocable: Some(anchor_ref) }
+}
+
+/// The owner's revocation anchor, read by the payment (or not).
+fn anchor_at(credential: Credential) -> Input {
+  Input {
+    output_reference: anchor_ref,
+    output: Output {
+      address: Address {
+        payment_credential: credential,
+        stake_credential: None,
+      },
+      value: assets.from_lovelace(1_500_000),
+      datum: NoDatum,
+      reference_script: None,
+    },
+  }
+}
+
+fn reading(tx: Transaction, anchor: Input) -> Transaction {
+  Transaction { ..tx, reference_inputs: [anchor] }
 }
 
 fn to_key(k: ByteArray, lovelace: Int) -> Output {
@@ -216,7 +250,7 @@ test a_tampered_signature_is_refused() fail {
   ok(
     payment(15 * ada, supplier, until, first_ref),
     reusable(),
-    #"0000cd8397daa340561c1d9b78cd5ac30f6618bfd223e8a913da1d28ff9b23f232ccbfecaa4d72c0d20edba925ef3a5e851d84b0449bda7a8be06acd42322902",
+    #"00002a046e190286fa0898e3706179ae2fc5040e389b230975ed7b1e99890e77ce884c54da999e060091477f5da463ada6bef68a5e4e1a19148bba50bd85b60b",
   )
 }
 
@@ -278,4 +312,38 @@ test one_payee_output_does_not_pay_two_accounts_mandates() fail {
     reusable(),
     sig_reusable,
   )
+}
+
+test a_revocable_mandate_pays_while_its_anchor_is_unspent() {
+  ok(
+    reading(
+      payment(15 * ada, supplier, until, first_ref),
+      anchor_at(Script(revocation_hash(owner))),
+    ),
+    revocable(),
+    sig_revocable,
+  )
+}
+
+test a_revoked_mandate_is_refused() fail {
+  // The owner spent the anchor: the payment cannot read it any more.
+  ok(payment(15 * ada, supplier, until, first_ref), revocable(), sig_revocable)
+}
+
+test an_anchor_the_owner_cannot_spend_is_refused() fail {
+  // Same out ref, but at an address other than the owner's revocation address.
+  ok(
+    reading(
+      payment(15 * ada, supplier, until, first_ref),
+      anchor_at(VerificationKey(thief)),
+    ),
+    revocable(),
+    sig_revocable,
+  )
+}
+
+test a_signature_without_the_anchor_does_not_make_it_irrevocable() fail {
+  // The owner signed a revocable mandate; dropping the anchor from the
+  // mandate changes its text, so the signature no longer holds.
+  ok(payment(15 * ada, supplier, until, first_ref), reusable(), sig_revocable)
 }

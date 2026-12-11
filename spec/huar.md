@@ -119,6 +119,7 @@ Mandate {
   max: Lovelace,                     -- per payment
   until: POSIXTime,                  -- the transaction's upper bound must be at or before it
   single_use: Option<OutputReference>,  -- Some(ref): the transaction must spend `ref`
+  revocable: Option<OutputReference>,   -- Some(ref): `ref` must be a reference input at the owner's revocation address
 }
 
 Redeemer = OwnerSigns                                  -- constructor 0, no fields
@@ -145,6 +146,13 @@ hold:
    that output, so no later transaction can.
 8. `mandate.until` is a whole minute (a multiple of 60 000 ms): the text names
    the deadline to the minute, so only then does it name it exactly.
+9. If `mandate.revocable` is `Some(ref)`, the transaction reads `ref` as a
+   reference input, and `ref` sits at the owner's **revocation address**: the
+   native script "signed by the owner key" (hash `blake2b_224(0x00 ‖
+   cbor([0, owner]))`). The owner revokes the mandate by spending `ref`, which
+   only their key can do; their wallet does not count that address as its own,
+   so it never spends the anchor by accident. Checking the address on chain
+   means a page cannot name an anchor the owner is unable to spend.
 
 **The text.** The owner signs what they can read, and the chain checks that
 same text, so there is no translation between what the owner saw in their
@@ -168,6 +176,12 @@ Your agent may make these payments without asking you again.
 - `Up to`: the lovelace as ADA, exactly (`15.5`, `0.000001`).
 - `Until`: the deadline in UTC, `YYYY-MM-DD HH:MM`.
 - `Uses`: `any number, until the deadline`, or `once, spending <tx>#<index>`.
+- `Revocable`: `yes, by spending <tx>#<index>` (the anchor), or `no, only by
+  closing the account`.
+
+The app makes every mandate revocable. The first one parks 1.5 ADA at the
+owner's revocation address (the anchor); "Revoke" spends it back to the owner,
+and every mandate naming it stops holding at once.
 
 Every field renders exactly, so two different mandates never share a text.
 The first line keeps a mandate signature apart from any other message the
@@ -217,6 +231,8 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | Operator spends two accounts with mandates to the same payee in one transaction, paying one output for both | Rejected by `cosign_above`: no other script inputs with a mandate |
 | A site asks the owner to `signData` a mandate disguised as something else | The text starts with `Huar mandate v1` and says what it allows; without it the signature is not a mandate |
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
+| Operator keeps using a mandate the owner revoked | Rejected by `cosign_above`: the anchor it names is spent, so the payment cannot read it |
+| A page has the owner sign a revocable mandate whose anchor the owner cannot spend | Rejected by `cosign_above`: the anchor must sit at the owner's revocation address |
 
 ## 8. Known limits
 
@@ -225,8 +241,10 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 - Spending caps count lovelace only.
 - A large payment can be split into several at or below `threshold`, each
   without the owner. The period cap still bounds the total.
-- A mandate cannot be revoked before its deadline, except by closing the
-  account. Keep deadlines short, or make it single-use.
+- Revoking spends the anchor, so it revokes every mandate that names it at
+  once; the app then parks a new anchor for the next mandate. A mandate signed
+  without an anchor cannot be revoked before its deadline, except by closing
+  the account.
 - The mandate text is written for testnet addresses (`addr_test`). Mainnet
   needs the `addr` prefix's checksum constant.
 - A readable mandate protects an owner who reads it. The text shows the whole
