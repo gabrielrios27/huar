@@ -1932,3 +1932,47 @@ button.linkish {
 .week-amt {
   font-variant-numeric: tabular-nums;
 }
+
+/* Rule templates on the issue form. */
+.templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.25rem 0 1rem;
+}
+.templates > .label {
+  grid-column: 1 / -1;
+}
+.template {
+  display: grid;
+  gap: 0.1rem;
+  align-content: start;
+  text-align: left;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+.template b {
+  font-size: 0.85rem;
+}
+.template span {
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+.template:hover:not(:disabled) {
+  border-color: var(--act);
+}
+.template.is-on {
+  border-color: var(--act);
+  background: var(--act-tint);
+  box-shadow: inset 0 0 0 1px var(--act);
+}
+.template:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}

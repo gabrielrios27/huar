@@ -923,6 +923,13 @@ function Specimen({
 // Connected, no account yet: issue one.
 // ============================================================
 
+/** Starting points for the rules: the owner still sees and can change every number. */
+const TEMPLATES = [
+  { id: 'buyer', cap: '20', dep: '60', fee: '3', cos: '10' },
+  { id: 'subs', cap: '10', dep: '30', fee: '2', cos: '5' },
+  { id: 'travel', cap: '50', dep: '100', fee: '3', cos: '25' },
+] as const
+
 function Issue({
   owner,
   ownerLovelace,
@@ -1017,6 +1024,35 @@ function Issue({
                 <dd>{t('issue.role.ledger.d')}</dd>
               </div>
             </dl>
+            {!started && (
+              <div className="templates" role="radiogroup" aria-labelledby="templates-label">
+                <span className="label" id="templates-label">
+                  {t('tpl.label')}
+                </span>
+                {TEMPLATES.map((tp) => {
+                  const on = cap === tp.cap && dep === tp.dep && fee === tp.fee && (!ours || cos === tp.cos)
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={`template ${on ? 'is-on' : ''}`}
+                      disabled={creating}
+                      onClick={() => {
+                        setCap(tp.cap)
+                        setDep(tp.dep)
+                        setFee(tp.fee)
+                        setCos(tp.cos)
+                      }}
+                    >
+                      <b>{t(`tpl.${tp.id}` as Key)}</b>
+                      <span>{t(`tpl.${tp.id}.d` as Key, { cap: tp.cap, cos: tp.cos })}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="fields">
               <div className="field">
                 <label htmlFor="cap">{t('issue.cap')}</label>
