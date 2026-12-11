@@ -135,6 +135,7 @@ const CODES: Record<string, Key> = {
   ACCOUNT_NOT_YET: 'err.accountNotYet',
   ACCOUNT_GONE: 'err.accountGone',
   NO_FUNDS: 'err.noFunds',
+  WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
   WALLET_SWITCHED: 'err.walletSwitched',
   MANDATE_OTHER_PAYLOAD: 'err.mandateOtherPayload',

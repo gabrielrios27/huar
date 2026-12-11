@@ -90,15 +90,41 @@ export async function waitForTx(txHash: string, timeoutMs = 300_000): Promise<UT
 
 type Signer = Payer
 
+const isOwner = (p: Signer | OwnerWallet): p is OwnerWallet => typeof p === 'object' && 'keyHash' in p && 'api' in p
+const refKey = (u: { txHash: string; outputIndex: number }) => `${u.txHash}#${u.outputIndex}`
+
 async function run(
   parts: PartEntry[],
-  payer: Signer,
+  payer: Signer | OwnerWallet,
   onSigned?: (hash: string) => void,
   keep?: Ref,
 ): Promise<{ hash: string; utxos: UTxO[] }> {
   // `keep`: an output of the payer this transaction must not spend.
-  const canSelect = keep ? (u: { txHash: string; outputIndex: number }) => !(u.txHash === keep.txHash && u.outputIndex === keep.outputIndex) : undefined
-  const built = await builder.build(parts, { payer, ...(canSelect ? { canSelect } : {}) })
+  const notKept = (u: { txHash: string; outputIndex: number }) => !keep || refKey(u) !== refKey(keep)
+  if (!isOwner(payer)) {
+    const built = await builder.build(parts, { payer, canSelect: notKept })
+    return finish(built, onSigned)
+  }
+  // A browser wallet syncs on its own schedule and can still list outputs the
+  // chain has spent; the ledger refuses a transaction built on one. Only
+  // outputs the chain still holds are selected.
+  const owner = payer
+  const live = new Set((await provider.fetchAddressUTxOs(owner.address)).map((u) => refKey(u.input)))
+  const canSelect = (u: { txHash: string; outputIndex: number; address: string }) =>
+    notKept(u) && (u.address !== owner.address || live.has(refKey(u)))
+  try {
+    return await finish(await builder.build(parts, { payer: owner.api, canSelect }), onSigned)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (/insufficient|not enough|UTxO Balance/i.test(msg)) {
+      const listed = await owner.mesh.getUtxos().catch(() => [])
+      if (listed.some((u) => u.output.address === owner.address && !live.has(refKey(u.input)))) throw new Error('WALLET_BEHIND')
+    }
+    throw err
+  }
+}
+
+async function finish(built: Awaited<ReturnType<typeof builder.build>>, onSigned?: (hash: string) => void): Promise<{ hash: string; utxos: UTxO[] }> {
   await built.sign()
   await built.submit()
   onSigned?.(built.txHash)
@@ -237,7 +263,8 @@ export const shelfLovelace = (size: number): bigint => BigInt(Math.ceil(((size +
 /** The script itself, or where the shelf holds it. */
 const scriptInput = (p: PlutusScript, shelf: Shelf) => {
   const at = shelf.get(hashOf(p))
-  return at ? { reference: at, scriptHash: hashOf(p), scriptSize: sizeOf(p), version: p.version } : p
+  // Only the reference: the builder reads the script's hash and size from the output itself.
+  return at ? { reference: at, version: p.version } : p
 }
 
 const stakeOf = (p: PlutusScript) => ({ type: 'SCRIPT' as const, value: hashOf(p) })
@@ -259,7 +286,7 @@ export async function reclaimShelf(ownerKeyHash: string, s: AccountScripts, owne
     ...refs.map((utxo) => spend.native({ utxo, script: shelfScript(ownerKeyHash) })),
     guard.pubKey({ keyHash: ownerKeyHash }),
   ]
-  return (await run(parts, owner.api, onSigned)).hash
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- the agent (operator) key, held in this browser ----------
@@ -394,7 +421,7 @@ export async function createAccount(
       ...launchParts({ script: settings, seedUtxo: seed, datum, applyAuth: { kind: 'key', hash: r.ownerKeyHash } }),
       output({ address: agent.address, value: { lovelace: AGENT_FUEL }, label: 'agent-fuel' }),
     ]
-    const res = await run(parts, owner.api, sent('launch', refOf(seed)))
+    const res = await run(parts, owner, sent('launch', refOf(seed)))
     const settingsUtxo = res.utxos.find((u) => u.output.address === settingsAddress)
     const change = res.utxos.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
     if (!settingsUtxo) throw new Error('NO_RULEBOOK')
@@ -434,7 +461,7 @@ export async function createAccount(
       const at = shelfAddress(r.ownerKeyHash)
       const put = await run(
         missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
-        owner.api,
+        owner,
         (h) => progress('mint', 'confirm', h),
         refOf(seedUtxo),
       )
@@ -458,7 +485,7 @@ export async function createAccount(
     )
     const parts = [...minted]
     parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
-    const res = await run(parts, owner.api, sent('mint'))
+    const res = await run(parts, owner, sent('mint'))
     r = { ...r, steps: { ...r.steps, mint: res.hash }, sent: undefined }
     save(r)
     progress('mint', 'done', res.hash)
@@ -482,7 +509,7 @@ export async function createAccount(
       datum: s.datumWith(0, 0),
       deposit: [{ unit: 'lovelace', quantity: r.depositLovelace }],
     })
-    const res = await run(parts, owner.api, sent('deposit'))
+    const res = await run(parts, owner, sent('deposit'))
     r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash }, sent: undefined }
     save(r)
     progress('deposit', 'done', res.hash)
@@ -573,7 +600,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const datum = s.datumWith(st.period, Number(st.accSpend))
   const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
-  return (await run(parts, owner.api, onSigned)).hash
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- the agent pays ----------
@@ -653,7 +680,7 @@ export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace:
   await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   if (!agent.address) throw new Error('NO_AGENT_KEY')
-  return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
+  return (await run([output({ address: agent.address, value: { lovelace } })], owner, onSigned)).hash
 }
 
 /** The agent returns what it has left to `to` (after the account is closed). */
@@ -683,7 +710,7 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
   })
   const shelf = await readShelf(r.ownerKeyHash, s)
   parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
-  const hash = (await run(parts, owner.api, onSigned)).hash
+  const hash = (await run(parts, owner, onSigned)).hash
   // Then the shelf's ADA comes back too: a second signature, and the close
   // has already happened if the owner declines it or it fails.
   if (shelf.size > 0) {
@@ -723,7 +750,7 @@ export async function findAnchor(ownerKeyHash: string): Promise<Ref | null> {
 export async function createAnchor(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<Ref> {
   await assertSameOwner(owner)
   const address = revocationAddress(r.ownerKeyHash)
-  const { hash, utxos } = await run([output({ address, value: { lovelace: ANCHOR_LOVELACE } })], owner.api, onSigned)
+  const { hash, utxos } = await run([output({ address, value: { lovelace: ANCHOR_LOVELACE } })], owner, onSigned)
   const made = utxos.find((u) => u.output.address === address)
   if (!made) throw new Error('ANCHOR_NOT_FOUND')
   await waitForWallet(owner, hash)
@@ -741,7 +768,7 @@ export async function revokeMandates(r: AccountRecord, owner: OwnerWallet, ancho
     // Named as a required signer too, so the wallet knows its key must sign.
     guard.pubKey({ keyHash: r.ownerKeyHash }),
   ]
-  return (await run(parts, owner.api, onSigned)).hash
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- formatting ----------
