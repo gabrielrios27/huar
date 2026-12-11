@@ -35,7 +35,7 @@ import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
-import { archiveRecord, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, saveRecord } from './chain/store'
+import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
@@ -456,6 +456,15 @@ export default function App() {
       const u = await findAccountUtxo(s)
       if (!u) throw new Error('FILE_GONE')
       if (!rulesMatchChain(s, u)) throw new Error('FILE_MISMATCH')
+      // An issue left halfway holds its agent key and launched rulebook: keep it.
+      if (record) archiveRecord(record)
+      // This browser archived the same account before (start over): its agent
+      // key and ledger come back with it, if the key still matches.
+      const twin = archivedTwin(r)
+      if (twin && (await wordsMatchAgent(r, twin.agentWords))) {
+        r.agentWords = twin.agentWords
+        r.payments = twin.payments
+      }
       persist(r)
       setSteps(stepsOf(r))
       await refresh(r, owner)
@@ -991,8 +1000,12 @@ function Open({
   const hasKey = record.agentWords.length > 0
   // The ledger asks every output for about 1 ADA at least.
   const tooSmall = !!amountL && amountL < ADA
-  const verdict: 'nokey' | 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !hasKey
+  // Below this the agent cannot pay a payment's fee and collateral.
+  const noFuel = agentLovelace !== null && agentLovelace < 4n * ADA
+  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !hasKey
     ? 'nokey'
+    : noFuel
+    ? 'fuel'
     : !amountL
     ? 'enter'
     : tooSmall
@@ -1015,7 +1028,7 @@ function Open({
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
   const [wordsBad, setWordsBad] = useState(false)
-  const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
+  const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !noFuel
   const noteRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -1300,6 +1313,11 @@ function Open({
             {verdict === 'nokey' && (
               <>
                 <b>{t('console.noKey')}</b> {t('console.noKey.d')}
+              </>
+            )}
+            {verdict === 'fuel' && (
+              <>
+                <b>{t('console.noFuel')}</b> {t('console.noFuel.d')}
               </>
             )}
             {verdict === 'enter' && t('console.enter')}
