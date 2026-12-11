@@ -390,7 +390,7 @@ export async function createAccount(
   // A new issue goes as one plan: every transaction built at once, signed in
   // a row, then sent in order, each as soon as the one before is in a block.
   // The steps below remain for an issue started before (11 December 2026).
-  if (r.plan && !r.steps.mint) {
+  if (r.planTxs && !r.steps.mint) {
     r = await resumeIssuePlan(r, owner, save, progress)
   } else if (!r.steps.launch && !r.sent) {
     r = await issueAsPlan(r, owner, agent, save, progress)
@@ -667,8 +667,6 @@ async function issueAsPlan(
     r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
     progress('shelf', 'done')
   }
-  r = { ...r, plan: plan.toJSON() }
-  save(r)
 
   // Every signature now, one after the other.
   const order = plan.steps.map((x) => x.name as IssueStep)
@@ -677,17 +675,33 @@ async function issueAsPlan(
     await plan.sign({ signers: ownerSigner(owner, () => progress(order[asked++] ?? 'mint', 'sign')) })
   } catch (err) {
     // Nothing was sent: the next try builds a new plan.
-    r = { ...r, plan: undefined }
-    save(r)
     throw err
   }
-  r = { ...r, plan: plan.toJSON() }
+  // The signed transactions, kept before the first is sent.
+  r = { ...r, planTxs: plan.steps.map((st) => ({ name: st.name as IssueStep, txHash: st.txHash, tx: st.signedTx ?? '' })) }
   save(r)
   return runIssuePlan(plan, r, owner, save, progress)
 }
 
+/** An issue whose transactions were signed in a tab that closed: send the same ones. */
 async function resumeIssuePlan(r: AccountRecord, owner: OwnerWallet, save: (r: AccountRecord) => void, progress: Progress) {
-  const plan = await builder.resume(r.plan as Parameters<typeof builder.resume>[0], { payer: owner.api })
+  const pending: Record<string, string> = {}
+  for (const st of r.planTxs ?? []) {
+    if (r.steps[st.name]) continue
+    if ((await provider.fetchUTxOs(st.txHash).catch(() => [])).length > 0) {
+      r = { ...r, steps: { ...r.steps, [st.name]: st.txHash, ...(st.name === 'mint' ? { deposit: st.txHash } : {}) } }
+      progress(st.name, 'done', st.txHash)
+      continue
+    }
+    pending[st.name] = st.tx
+  }
+  if (Object.keys(pending).length === 0) {
+    r = { ...r, status: r.steps.mint ? 'open' : r.status, planTxs: undefined }
+    save(r)
+    return r
+  }
+  save(r)
+  const plan = await builder.plan(pending, { payer: owner.api })
   return runIssuePlan(plan, r, owner, save, progress)
 }
 
@@ -715,14 +729,16 @@ async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, 
     tell()
     // A plan that can no longer land is dropped: what landed is in the record,
     // and the steps below carry on from there.
-    r = { ...r, plan: plan.status === 'stopped' ? undefined : plan.toJSON() }
-    save(r)
+    if (plan.status === 'stopped') {
+      r = { ...r, planTxs: undefined }
+      save(r)
+    }
     throw err
   } finally {
     clearInterval(id)
   }
   tell()
-  r = { ...r, status: r.steps.mint ? 'open' : r.status, plan: r.steps.mint ? undefined : plan.toJSON() }
+  r = { ...r, status: r.steps.mint ? 'open' : r.status, ...(r.steps.mint ? { planTxs: undefined } : {}) }
   save(r)
   return r
 }
