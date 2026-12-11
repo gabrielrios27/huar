@@ -8,10 +8,13 @@
 
 use aiken/collection/list
 use aiken/crypto.{VerificationKeyHash}
-use cardano/address.{Credential, Script}
+use cardano/address.{Address, Credential, Script}
 use cardano/assets.{AssetName, Lovelace}
 use cardano/transaction.{Output, Transaction}
 use contracts_library/smart_wallet/checks.{sum_at_credential}
+use contracts_library/smart_wallet/withdrawal_scripts/hidden_outflow_logic.{
+  no_hidden_outflows,
+}
 
 /// The lovelace the wallet loses in `self` (negative on a net deposit).
 pub fn wallet_outflow(
@@ -28,16 +31,20 @@ pub fn wallet_outflow(
   assets.lovelace_of(input) - assets.lovelace_of(output)
 }
 
-/// The lovelace `self` pays to outputs whose payment credential is approved.
+/// The lovelace `self` pays to outputs at an approved address. The whole
+/// address must match, stake credential included: a payment to the payee's
+/// payment key under someone else's stake key would hand that stake key the
+/// delegation, and the payee's wallet, which looks for its own addresses,
+/// would not show the money.
 pub fn paid_to_approved(
   outputs: List<Output>,
-  approved: List<Credential>,
+  approved: List<Address>,
 ) -> Lovelace {
   list.foldl(
     outputs,
     0,
     fn(output, acc) {
-      if list.has(approved, output.address.payment_credential) {
+      if list.has(approved, output.address) {
         acc + assets.lovelace_of(output.value)
       } else {
         acc
@@ -48,11 +55,11 @@ pub fn paid_to_approved(
 
 /// A usable allow-list: not empty, and it must not approve the wallet itself
 /// (that would let an outflow be "paid" back to the wallet's own address).
-pub fn payee_params_valid(
-  wallet: Credential,
-  approved: List<Credential>,
-) -> Bool {
-  !list.is_empty(approved) && !list.has(approved, wallet)
+pub fn payee_params_valid(wallet: Credential, approved: List<Address>) -> Bool {
+  !list.is_empty(approved) && !list.any(
+    approved,
+    fn(a) { a.payment_credential == wallet },
+  )
 }
 
 /// The only script-locked inputs come from this wallet's address. Without it,
@@ -94,7 +101,10 @@ pub fn no_tokens_leave(
 }
 
 /// `payee_allow_list`: whatever the wallet loses reaches approved payees, no
-/// native token leaves it, and no other script's funds share the transaction.
+/// native token leaves it, no other script's funds share the transaction, and
+/// no value leaves outside the outputs (a treasury donation, a governance
+/// proposal deposit or a registration deposit, whose refund goes to whoever
+/// the transaction names).
 ///
 /// Outputs to other addresses (the operator's change) can only be funded by
 /// the operator's own inputs, so they never carry the wallet's money away:
@@ -103,10 +113,10 @@ pub fn outflow_reaches_approved(
   self: Transaction,
   wallet: Credential,
   wallet_token_name: AssetName,
-  approved: List<Credential>,
+  approved: List<Address>,
 ) -> Bool {
   let outflow = wallet_outflow(self, wallet, wallet_token_name)
-  no_other_script_inputs(self, wallet) && no_tokens_leave(
+  no_hidden_outflows(self) && no_other_script_inputs(self, wallet) && no_tokens_leave(
     self,
     wallet,
     wallet_token_name,

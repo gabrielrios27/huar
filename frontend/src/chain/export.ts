@@ -19,6 +19,9 @@ export type AgentAccountFile = {
   cosignThreshold: string | null
   settingsSeed: AccountRecord['settingsSeed']
   accountSeed: AccountRecord['accountSeed']
+  /** The rulebook's output, a reference input of every payment. */
+  settingsRef: AccountRecord['settingsRef'] | null
+  agentAddress: string | null
   ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null }
 }
 
@@ -26,6 +29,7 @@ type Scripts = {
   accountAddress: string
   accountHash: string
   agentKeyHash: string
+  agentAddress?: string
   capHash: string
   feeHash: string
   payeeHash?: string | null
@@ -48,7 +52,67 @@ export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): 
     cosignThreshold: r.cosignLovelace ?? null,
     settingsSeed: r.settingsSeed,
     accountSeed: r.accountSeed,
+    settingsRef: r.settingsRef ?? null,
+    agentAddress: s.agentAddress ?? r.agentAddress ?? null,
     ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null },
+  }
+}
+
+const hex = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`)
+const isRef = (x: unknown): x is { txHash: string; outputIndex: number } =>
+  !!x && typeof x === 'object' && hex(64).test((x as { txHash: unknown }).txHash as string) && Number.isInteger((x as { outputIndex: unknown }).outputIndex)
+const isLovelace = (x: unknown) => typeof x === 'string' && /^\d{1,16}$/.test(x)
+
+/**
+ * Rebuilds an account record from its file, for the owner who lost this
+ * browser's storage: enough to see the account, deposit and close it. The
+ * agent's words are not in the file; without them the agent cannot pay from
+ * this browser. Throws a short code when the file does not fit.
+ */
+export function recordFromFile(text: string, ownerKeyHash: string, now = Date.now()): AccountRecord {
+  let f: Partial<AgentAccountFile>
+  try {
+    f = JSON.parse(text) as Partial<AgentAccountFile>
+  } catch {
+    throw new Error('FILE_NOT_JSON')
+  }
+  if (!f || f.huar !== 1 || f.network !== 'preprod') throw new Error('FILE_NOT_HUAR')
+  if (f.ownerKeyHash !== ownerKeyHash) throw new Error('FILE_OTHER_OWNER')
+  const ok =
+    hex(56).test(f.agentKeyHash ?? '') &&
+    isLovelace(f.capLovelace) &&
+    isLovelace(f.maxFeeLovelace) &&
+    typeof f.periodMs === 'number' &&
+    f.periodMs > 0 &&
+    isRef(f.settingsSeed) &&
+    isRef(f.accountSeed) &&
+    (f.settingsRef == null || isRef(f.settingsRef)) &&
+    Array.isArray(f.approved) &&
+    f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string') &&
+    (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
+    // Files exported before 11 December 2026 have no agent address.
+    (f.agentAddress == null || (typeof f.agentAddress === 'string' && f.agentAddress.startsWith('addr_test1')))
+  if (!ok) throw new Error('FILE_INCOMPLETE')
+  return {
+    ownerKeyHash,
+    agentWords: [],
+    agentKeyHash: f.agentKeyHash,
+    ...(f.agentAddress ? { agentAddress: f.agentAddress } : {}),
+    capLovelace: f.capLovelace!,
+    maxFeeLovelace: f.maxFeeLovelace!,
+    depositLovelace: '0',
+    periodMs: f.periodMs!,
+    ...(f.approved!.length ? { approved: f.approved } : {}),
+    ...(f.cosignThreshold ? { cosignLovelace: f.cosignThreshold } : {}),
+    settingsSeed: f.settingsSeed,
+    accountSeed: f.accountSeed,
+    ...(f.settingsRef ? { settingsRef: f.settingsRef } : {}),
+    steps: {},
+    status: 'open',
+    period: 0,
+    accSpend: '0',
+    payments: [],
+    createdAt: now,
   }
 }
 

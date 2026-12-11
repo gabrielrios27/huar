@@ -32,6 +32,15 @@ describe('capAfter', () => {
     const early = capAfter({ period: 0, accSpend: 0n }, WEEK, 1n, now)
     expect(early.until - early.from).toBe(10 * 60_000)
   })
+
+  it('in the first minute of a week, pays against the new week (the range never closes in the past)', () => {
+    const justAfter = weekEnd + 20_000
+    const w = capAfter({ period: weekEnd, accSpend: 19_000_000n }, WEEK, 2_000_000n, justAfter)
+    expect(w.from).toBe(weekEnd)
+    expect(w.period).toBe(weekEnd + WEEK)
+    expect(w.until).toBeGreaterThan(justAfter)
+    expect(w.spentBefore).toBe(0n)
+  })
 })
 
 describe('attributeRefusal', () => {

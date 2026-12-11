@@ -70,16 +70,27 @@ funds to itself (up to the period cap).
 
 **Rule:** let `D` be the lovelace the wallet loses in the transaction (input
 minus continuation, at the wallet's payment credential) and `A` the lovelace
-paid to outputs whose payment credential is in the allow-list. The script
-approves only if `A >= D`, no native token leaves the wallet, and no other
-script-locked input is spent in the same transaction.
+paid to outputs whose address is in the allow-list. The script approves only if
+`A >= D`, no native token leaves the wallet, no other script-locked input is
+spent in the same transaction, and no value leaves outside the outputs.
 
 Why this is enough: outputs to other addresses (the operator's change) can only
 be funded by the operator's own inputs. If the operator pays an approved payee
 with its own money and takes the same amount from the wallet, the payee was
 still paid in full and the operator gains nothing.
 
-Parameters: wallet credential, wallet NFT name, allowed payment credentials.
+Parameters: wallet credential, wallet NFT name, allowed addresses.
+
+Whole addresses, stake part included. A payee approved by payment credential
+alone could be paid at its payment key under someone else's stake key: the
+money is still the payee's, but that stake key gets its delegation, and the
+payee's wallet, which looks for its own addresses, does not show it.
+
+No value outside the outputs: no treasury donation, no governance proposal and
+no certificate that takes a deposit, as the library's recipient lists also
+require (`hidden_outflow_logic`). These cannot steal on their own, because the
+approved payees must still receive `A >= D`, but their refunds go to whoever
+the transaction names, so a payment has no reason to carry them.
 Native tokens: the operator pays in ADA only. Every token on the wallet's
 inputs must still be on its continuation, so tokens can be deposited but only
 the owner takes them out (on close). Without this check, a payment whose
@@ -112,6 +123,8 @@ key hash.
 |---|---|
 | Operator key stolen; attacker pays itself | Rejected by `payee_allow_list` |
 | Operator key stolen; attacker takes the account's native tokens | Rejected by `payee_allow_list`: no token leaves the wallet in a payment |
+| Operator key stolen; attacker pays the payee's key under its own stake key | Rejected by `payee_allow_list`: the whole address must match |
+| Wallet value sent to the treasury, a proposal deposit or a registration deposit | Rejected by `payee_allow_list`: no value leaves outside the outputs |
 | One payee output counted for two accounts in one transaction | Rejected by `payee_allow_list`: no other script inputs |
 | Operator drains the account through many small payments | Stopped at the period cap |
 | Operator pays an approved payee with a huge amount | Above `threshold`: needs the owner; always capped per period |
@@ -125,3 +138,11 @@ key hash.
 - The `admin` is fixed at creation; changing the owner needs a new account.
 - Operators are key hashes (no script operators in the library yet).
 - Spending caps count lovelace only.
+- A large payment can be split into several at or below `threshold`, each
+  without the owner. The period cap still bounds the total.
+- The allow-list is fixed when the account is issued. Changing payees means
+  closing the account and issuing a new one (or a future `UpdatePermissions`
+  flow that unregisters and re-publishes the rule).
+- An approved payee that is a script address receives whatever datum the
+  operator attaches; a wrong datum can lock that payment at the script.
+  Approve key addresses, or a script that accepts any datum.

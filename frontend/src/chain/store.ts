@@ -25,7 +25,11 @@ export type Payment = {
 
 export type AccountRecord = {
   ownerKeyHash: string
+  /** The agent's 24 words. Empty on an account restored from its file without them. */
   agentWords: string[]
+  /** The agent's key hash and address, kept for an account restored without its words. */
+  agentKeyHash?: string
+  agentAddress?: string
   capLovelace: string
   maxFeeLovelace: string
   depositLovelace: string
@@ -62,4 +66,17 @@ export function saveRecord(r: AccountRecord): void {
 
 export function forgetRecord(ownerKeyHash: string): void {
   localStorage.removeItem(key(ownerKeyHash))
+}
+
+const archiveKey = (ownerKeyHash: string) => `huar:v1:archive:${ownerKeyHash}`
+
+/** Keeps a finished account (its ledger and agent key) when the owner starts over. */
+export function archiveRecord(r: AccountRecord): void {
+  try {
+    const raw = localStorage.getItem(archiveKey(r.ownerKeyHash))
+    const list = raw ? (JSON.parse(raw) as AccountRecord[]) : []
+    localStorage.setItem(archiveKey(r.ownerKeyHash), JSON.stringify([...list, r].slice(-20)))
+  } catch {
+    // storage full or unreadable: starting over still works
+  }
 }

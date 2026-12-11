@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   ADA,
+  agentIdentity,
   agentOf,
   agentPay,
   AGENT_FUEL,
@@ -15,6 +16,7 @@ import {
   fmtAda,
   lovelaceOf,
   readCapState,
+  rulesMatchChain,
   sweepAgent,
   topUpAgent,
   type CapState,
@@ -23,11 +25,12 @@ import {
   serialOf,
   shortError,
   WEEK_MS,
+  wordsMatchAgent,
 } from './chain/huar'
-import { agentAccountFile, download } from './chain/export'
+import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
-import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
+import { archiveRecord, type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
@@ -43,6 +46,16 @@ type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
 const STEPS: Step[] = ['launch', 'mint', 'deposit']
 
 const SUPPLIER_KEY = 'huar:v1:supplier'
+
+/** A Preprod address the chain can pay (decodes, has a payment credential). */
+function isPreprodAddress(a: string): boolean {
+  if (!a.startsWith('addr_test1')) return false
+  try {
+    return !!paymentCredential(a)
+  } catch {
+    return false
+  }
+}
 
 function supplierWords(): string[] {
   const raw = localStorage.getItem(SUPPLIER_KEY)
@@ -84,6 +97,8 @@ function friendly(e: unknown, t: T): string {
   const msg = e instanceof Error ? e.message : typeof e === 'object' && e ? JSON.stringify(e) : String(e)
   if (msg === 'MAINNET') return t('err.mainnet')
   if (msg === 'NOT_PREPROD') return t('err.notpreprod')
+  if (msg === 'NO_AGENT_KEY') return t('err.noAgentKey')
+  if (msg.startsWith('FILE_')) return t(`err.file.${msg.slice(5).toLowerCase()}` as Key)
   if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
   if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
   return shortError(msg)
@@ -113,6 +128,7 @@ export default function App() {
   const [agentKey, setAgentKey] = useState<string>('')
   const [capState, setCapState] = useState<CapState | null>(null)
   const [supplier, setSupplier] = useState<string>('')
+  const [rulesDrift, setRulesDrift] = useState(false)
 
   const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
   const [creating, setCreating] = useState(false)
@@ -165,14 +181,14 @@ export default function App() {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
       if (!r) return
-      const agent = await agentOf(r.agentWords)
+      const agent = await agentIdentity(r)
       setAgentAddress(agent.address)
       setAgentKey(agent.keyHash)
-      const fuel = await balanceAt(agent.address)
+      const fuel = agent.address ? await balanceAt(agent.address) : null
       setAgentLovelace(fuel)
       // A closed account's agent returns its leftover fee ADA to the owner. Retried
       // here so it still happens if the tab was closed right after the close.
-      if (r.status === 'closed' && o && fuel >= 2n * ADA && !sweeping.current) {
+      if (r.status === 'closed' && o && fuel !== null && fuel >= 2n * ADA && !sweeping.current) {
         sweeping.current = true
         sweepAgent(r, o.address)
           .catch(() => null)
@@ -184,6 +200,7 @@ export default function App() {
         const sc = deriveScripts(r, agent.keyHash)
         const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
+        setRulesDrift(!!u && !rulesMatchChain(sc, u))
         const st = u ? readCapState(u, sc.capHash) : null
         if (st) setCapState(st)
       }
@@ -337,8 +354,40 @@ export default function App() {
     }
   }
 
+  /** The owner lost this browser's storage: the account comes back from its file. */
+  async function restore(text: string) {
+    if (!owner) return
+    setIssueError(null)
+    try {
+      const r = recordFromFile(text, owner.keyHash)
+      const s = deriveScripts(r, r.agentKeyHash!)
+      const claimed = (JSON.parse(text) as { accountScriptHash?: string }).accountScriptHash
+      if (claimed && claimed !== s.accountHash) throw new Error('FILE_MISMATCH')
+      const u = await findAccountUtxo(s)
+      if (!u) throw new Error('FILE_GONE')
+      if (!rulesMatchChain(s, u)) throw new Error('FILE_MISMATCH')
+      persist(r)
+      setSteps(stepsOf(r))
+      await refresh(r, owner)
+    } catch (e) {
+      setIssueError(friendly(e, t))
+    }
+  }
+
+  /** The owner pastes the agent's words back into a restored account. */
+  async function restoreAgentKey(words: string[]): Promise<boolean> {
+    if (!record || !owner) return false
+    if (!(await wordsMatchAgent(record, words))) return false
+    const r = { ...record, agentWords: words }
+    persist(r)
+    await refresh(r, owner)
+    return true
+  }
+
   function startOver() {
     if (!owner) return
+    // The old account's ledger and agent key stay in the archive, not in sight.
+    if (record) archiveRecord(record)
     forgetRecord(owner.keyHash)
     setRecord(null)
     setAccountLovelace(null)
@@ -402,6 +451,12 @@ export default function App() {
         </div>
       )}
 
+      {view === 'open' && rulesDrift && (
+        <div className="alert" role="alert">
+          <b>{t('drift.title')}</b> {t('drift.d')}
+        </div>
+      )}
+
       <main className="desk">
         {view === 'specimen' && <Specimen wallets={wallets} connecting={connecting} onConnect={connect} />}
         {view === 'issue' && owner && (
@@ -414,6 +469,7 @@ export default function App() {
             error={issueError}
             supplier={supplier}
             onIssue={issue}
+            onRestore={restore}
           />
         )}
         {view === 'open' && record && (
@@ -433,6 +489,7 @@ export default function App() {
             onDeposit={addFunds}
             onFuel={fuelAgent}
             onClose={close}
+            onAgentKey={restoreAgentKey}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -534,6 +591,7 @@ function Issue({
   error,
   supplier,
   onIssue,
+  onRestore,
 }: {
   owner: OwnerWallet
   ownerLovelace: bigint | null
@@ -543,6 +601,7 @@ function Issue({
   error: string | null
   supplier: string
   onIssue: (terms: IssueTerms) => void
+  onRestore: (fileText: string) => Promise<void>
 }) {
   const { t } = useI18n()
   const started = !!record && (record.status === 'creating' || !!record.steps.launch)
@@ -659,7 +718,9 @@ function Issue({
                         disabled={!draftOk || creating}
                         onClick={() => {
                           const address = draft.trim()
-                          if (!approved.some((p) => p.address === address)) setExtra((x) => [...x, { address, label: t('issue.payees.yours', { n: x.length + 1 }) }])
+                          // Numbered after the highest so far: removing one never repeats a name.
+                          const n = Math.max(0, ...extra.map((e) => Number(/\d+$/.exec(e.label)?.[0] ?? 0))) + 1
+                          if (!approved.some((p) => p.address === address)) setExtra((x) => [...x, { address, label: t('issue.payees.yours', { n }) }])
                           setDraft('')
                         }}
                       >
@@ -672,6 +733,7 @@ function Issue({
                   <label htmlFor="cos">{t('issue.cosign')}</label>
                   <AdaInput id="cos" value={cos} onChange={setCos} disabled={creating || started} invalid={cosL === null} />
                   <span className="hint">{t('issue.cosign.d')}</span>
+                  {cosL !== null && capL !== null && cosL >= capL && <span className="hint warn">{t('issue.cosign.overCap')}</span>}
                 </div>
               </div>
             )}
@@ -695,6 +757,24 @@ function Issue({
                 {creating ? t('issue.going') : started ? t('issue.resume', { n: next }) : t('issue.go')}
               </button>
             </div>
+            {!started && !creating && (
+              <p className="hint restore">
+                {t('restore.q')}{' '}
+                <label className="linkish">
+                  {t('restore.btn')}
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="sr-only"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (f && f.size < 64_000) await onRestore(await f.text())
+                    }}
+                  />
+                </label>
+              </p>
+            )}
           </form>
         </div>
         <ol className="steps" aria-label={t('issue.steps')}>
@@ -747,6 +827,7 @@ function Open({
   onDeposit,
   onFuel,
   onClose,
+  onAgentKey,
 }: {
   record: AccountRecord
   now: number
@@ -763,6 +844,7 @@ function Open({
   onDeposit: (amount: bigint) => Promise<void>
   onFuel: (amount: bigint) => Promise<void>
   onClose: () => Promise<void>
+  onAgentKey: (words: string[]) => Promise<boolean>
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -784,15 +866,23 @@ function Open({
   const amountL = toLovelace(amount)
   const after = spent + (amountL ?? 0n)
   const over = after > cap
-  const payee = payeeMode === 'supplier' ? supplier : custom.trim()
-  const payeeOk = /^addr_test1[0-9a-z]{50,}$/.test(payee)
+  // The supplier this account approved, even if this browser's demo supplier
+  // changed since (its key lives in local storage too).
+  const approvedSupplier = approvedList.find((p) => p.label === 'console.supplier')?.address
+  const supplierAddr = approvedSupplier ?? supplier
+  const payee = payeeMode === 'supplier' ? supplierAddr : custom.trim()
+  const payeeOk = isPreprodAddress(payee)
   const left = cap > spent ? cap - spent : 0n
   // What the rules will say, before anything is signed.
   const unapproved = approvedList.length > 0 && payeeOk && !approvedList.some((p) => p.address === payee)
   const needsOwner = cosignAt !== null && !!amountL && amountL > cosignAt
-  const verdict: 'enter' | 'over' | 'payee' | 'cosign' | 'ok' = !amountL
+  // The ledger asks every output for about 1 ADA at least.
+  const tooSmall = !!amountL && amountL < ADA
+  const verdict: 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !amountL
     ? 'enter'
-    : over
+    : tooSmall
+      ? 'min'
+      : over
       ? 'over'
       : unapproved
         ? 'payee'
@@ -800,12 +890,17 @@ function Open({
           ? 'cosign'
           : 'ok'
   const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
-  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
-
   const [depAmt, setDepAmt] = useState('20')
   const [depBusy, setDepBusy] = useState(false)
   const [closeArm, setCloseArm] = useState(false)
   const [closeBusy, setCloseBusy] = useState(false)
+  // A payment, a deposit and a close all spend the account's one output: only
+  // one of them can be in flight, or the second spends an output that is gone.
+  const accountBusy = busy || depBusy || closeBusy
+  const hasKey = record.agentWords.length > 0
+  const [words, setWords] = useState('')
+  const [wordsBad, setWordsBad] = useState(false)
+  const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
   const noteRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -873,7 +968,7 @@ function Open({
                 <dt>{t('rule.op')}</dt>
                 <dd>
                   {t('rule.op.d', { key: short(agentKey, 6, 4) })}
-                  <span className="muted block">{t('rule.op.held')}</span>
+                  <span className="muted block">{hasKey ? t('rule.op.held') : t('rule.op.notHere')}</span>
                 </dd>
               </div>
               {approvedList.length > 0 && (
@@ -907,7 +1002,7 @@ function Open({
                       <button
                         type="button"
                         className="btn danger small"
-                        disabled={closeBusy || busy}
+                        disabled={accountBusy}
                         onClick={async () => {
                           setCloseBusy(true)
                           await onClose()
@@ -923,7 +1018,7 @@ function Open({
                       </button>
                     </span>
                   ) : (
-                    <button type="button" className="btn ghost small close-btn" onClick={() => setCloseArm(true)}>
+                    <button type="button" className="btn ghost small close-btn" onClick={() => setCloseArm(true)} disabled={busy || depBusy}>
                       <IconLock /> {t('open.close')}
                     </button>
                   )}
@@ -936,7 +1031,7 @@ function Open({
                 <button
                   type="button"
                   className="btn ghost"
-                  disabled={depBusy || !toLovelace(depAmt)}
+                  disabled={accountBusy || !toLovelace(depAmt)}
                   onClick={async () => {
                     const v = toLovelace(depAmt)
                     if (!v) return
@@ -970,13 +1065,44 @@ function Open({
                   <button
                     type="button"
                     className="btn ghost small"
-                    onClick={() => download(`huar-${serial}.json`, agentAccountFile(record, scripts, serial))}
+                    onClick={() => download(`huar-${serial}.json`, agentAccountFile(record, { ...scripts, agentAddress }, serial))}
                   >
                     {t('export.file')}
                   </button>
-                  <span className="hint">
-                    {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
-                  </span>
+                  {hasKey ? (
+                    <span className="hint">
+                      {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
+                    </span>
+                  ) : (
+                    <form
+                      className="agent-words"
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        const w = words.trim().toLowerCase().split(/\s+/)
+                        setWordsBad(!(await onAgentKey(w)))
+                        setWords('')
+                      }}
+                    >
+                      <span className="hint">{t('restore.key')}</span>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label={t('restore.key.label')}
+                        placeholder={t('restore.key.label')}
+                        value={words}
+                        onChange={(e) => {
+                          setWords(e.target.value)
+                          setWordsBad(false)
+                        }}
+                        aria-invalid={wordsBad || undefined}
+                      />
+                      <button type="submit" className="btn ghost small" disabled={words.trim().split(/\s+/).length < 12}>
+                        {t('restore.key.btn')}
+                      </button>
+                      {wordsBad && <span className="error-text">{t('restore.key.bad')}</span>}
+                    </form>
+                  )}
                 </div>
               </div>
             )}
@@ -1005,7 +1131,7 @@ function Open({
             </div>
             {payeeMode === 'supplier' ? (
               <span className="hint">
-                {approvedList.length > 0 ? t('console.supplier.da') : t('console.supplier.d')} {supplier && <AddrLink address={supplier} />}
+                {approvedList.length > 0 ? t('console.supplier.da') : t('console.supplier.d')} {supplierAddr && <AddrLink address={supplierAddr} />}
               </span>
             ) : (
               <div className="input">
@@ -1042,7 +1168,17 @@ function Open({
             </div>
           </div>
           <div className="verdict" data-over={verdict === 'over' || verdict === 'payee' || undefined} data-owner={verdict === 'cosign' || undefined} aria-live="polite">
-            {verdict === 'enter' && t('console.enter')}
+            {!hasKey && (
+              <>
+                <b>{t('console.noKey')}</b> {t('console.noKey.d')}{' '}
+              </>
+            )}
+            {hasKey && verdict === 'enter' && t('console.enter')}
+            {verdict === 'min' && (
+              <>
+                <b>{t('console.min')}</b> {t('console.min.d')}
+              </>
+            )}
             {verdict === 'over' && (
               <>
                 <b>{t('console.overBy', { x: fmtAda(after - cap) })}</b> {t('console.overBy.d')}
