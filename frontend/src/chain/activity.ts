@@ -61,11 +61,18 @@ export async function task<T>(name: string, of: number | null, work: () => Promi
 
 /** A phase of the transaction in progress. A 'sign' counts one more signature. */
 export function phase(p: Phase, hash?: string) {
-  const base = current ?? { task: null, of: null, n: 0, phase: p, since: Date.now() }
+  // After a task ended, a transaction of its own (the agent's sweep, a payment
+  // landing later) is not one more step of it.
+  const base = current && current.phase !== 'done' ? current : { task: null, of: null, n: 0, phase: p, since: Date.now() }
   emit({ ...base, phase: p, since: Date.now(), n: p === 'sign' ? base.n + 1 : base.n, ...(hash ? { hash } : p === 'sign' || p === 'build' ? { hash: undefined } : {}) })
 }
 
-/** A transaction outside any task: clear the dock once it ends. */
+/** A transaction outside any task ended: say so, then clear the dock. */
 export function settle() {
-  if (current && current.task === null) emit(null)
+  if (!current || current.task !== null || current.phase === 'done') return
+  const finished: Activity = { ...current, phase: 'done', since: Date.now() }
+  emit(finished)
+  setTimeout(() => {
+    if (current === finished) emit(null)
+  }, 4000)
 }

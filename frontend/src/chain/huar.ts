@@ -39,7 +39,7 @@ import {
   type UTxO,
   withdrawal,
 } from '@meshsdk/core'
-import { phase } from './activity'
+import { phase, settle } from './activity'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
@@ -136,7 +136,7 @@ async function finish(
   await built.submit()
   phase('block', built.txHash)
   onSigned?.(built.txHash)
-  const utxos = await waitForTx(built.txHash)
+  const utxos = await waitForTx(built.txHash).finally(settle)
   return { hash: built.txHash, utxos }
 }
 
@@ -700,7 +700,7 @@ export async function agentPay(
   await built.submit()
   phase('block', built.txHash)
   onSigned(built.txHash)
-  await waitForTx(built.txHash)
+  await waitForTx(built.txHash).finally(settle)
   return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
 }
 
