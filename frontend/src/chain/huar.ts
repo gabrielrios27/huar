@@ -14,21 +14,23 @@ import {
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
-  invokeWithdrawalScript,
   walletSpendParts,
 } from '@contracts-library/meshjs'
 import { blake2b } from '@noble/hashes/blake2b'
 import {
   type Asset,
+  certificate,
   deserializeAddress,
   deserializeDatum,
   guard,
+  mConStr0,
   MeshWallet,
   type NativeScript,
   message,
   output,
   type PartEntry,
   type Payer,
+  type PlutusScript,
   referenceInput,
   resolveScriptHash,
   serializeNativeScript,
@@ -88,8 +90,15 @@ export async function waitForTx(txHash: string, timeoutMs = 300_000): Promise<UT
 
 type Signer = Payer
 
-async function run(parts: PartEntry[], payer: Signer, onSigned?: (hash: string) => void): Promise<{ hash: string; utxos: UTxO[] }> {
-  const built = await builder.build(parts, { payer })
+async function run(
+  parts: PartEntry[],
+  payer: Signer,
+  onSigned?: (hash: string) => void,
+  keep?: Ref,
+): Promise<{ hash: string; utxos: UTxO[] }> {
+  // `keep`: an output of the payer this transaction must not spend.
+  const canSelect = keep ? (u: { txHash: string; outputIndex: number }) => !(u.txHash === keep.txHash && u.outputIndex === keep.outputIndex) : undefined
+  const built = await builder.build(parts, { payer, ...(canSelect ? { canSelect } : {}) })
   await built.sign()
   await built.submit()
   onSigned?.(built.txHash)
@@ -183,6 +192,75 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
 export const serialOf = (accountHash: string) =>
   `HU-${accountHash.slice(0, 4)}-${accountHash.slice(4, 8)}`.toUpperCase()
+
+// ---------- the shelf: Huar's own rules as reference scripts ----------
+
+/*
+ * With the four rules attached, issuing, paying and closing an account go past
+ * the ledger's 16 KiB transaction limit. Huar's two rules, the largest, are
+ * published once as reference scripts at an address only the owner's key can
+ * spend, and every later transaction reads them there instead of carrying them.
+ */
+const shelfScript = (ownerKeyHash: string): NativeScript => ({ type: 'all', scripts: [{ type: 'sig', keyHash: ownerKeyHash }] })
+
+/** The owner's shelf. It is not the revocation address: spending one never touches the other. */
+export const shelfAddress = (ownerKeyHash: string): string =>
+  serializeNativeScript(shelfScript(ownerKeyHash), undefined, NETWORK_ID).address
+
+const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
+const sizeOf = (p: PlutusScript) => p.code.length / 2
+
+/** The rules of an account that go on the shelf. */
+const shelved = (s: AccountScripts): PlutusScript[] => s.rules.filter((p) => [s.payeeHash, s.cosignHash].includes(hashOf(p)))
+
+type Shelf = Map<string, Ref>
+
+/** Where the account's shelved rules are, by script hash. Unreadable: as if empty, so the scripts go attached. */
+export async function readShelf(ownerKeyHash: string, s: AccountScripts): Promise<Shelf> {
+  const want = new Set(shelved(s).map(hashOf))
+  const shelf: Shelf = new Map()
+  if (want.size === 0) return shelf
+  try {
+    for (const u of await provider.fetchAddressUTxOs(shelfAddress(ownerKeyHash))) {
+      const h = u.output.scriptHash
+      if (h && want.has(h) && !shelf.has(h)) shelf.set(h, refOf(u))
+    }
+  } catch (err) {
+    console.warn('[huar] could not read the shelf:', err)
+  }
+  return shelf
+}
+
+/** The lovelace an output holding a script of `size` bytes needs, with a margin. */
+export const shelfLovelace = (size: number): bigint => BigInt(Math.ceil(((size + 300) * 4310) / 100_000)) * 100_000n
+
+/** The script itself, or where the shelf holds it. */
+const scriptInput = (p: PlutusScript, shelf: Shelf) => {
+  const at = shelf.get(hashOf(p))
+  return at ? { reference: at, scriptHash: hashOf(p), scriptSize: sizeOf(p), version: p.version } : p
+}
+
+const stakeOf = (p: PlutusScript) => ({ type: 'SCRIPT' as const, value: hashOf(p) })
+const NO_DATA = mConStr0([])
+
+/** The library's registration, invocation and deregistration of a rule, reading it from the shelf when it is there. */
+const registerRule = (p: PlutusScript, shelf: Shelf) =>
+  certificate.stakeRegistration({ stake: stakeOf(p), witness: { plutus: scriptInput(p, shelf), redeemer: { data: NO_DATA } } })
+const deregisterRule = (p: PlutusScript, shelf: Shelf) =>
+  certificate.stakeDeregistration({ stake: stakeOf(p), witness: { plutus: scriptInput(p, shelf), redeemer: { data: NO_DATA } } })
+const invokeRule = (p: PlutusScript, shelf: Shelf, data: Parameters<typeof withdrawal.plutus>[0]['redeemer']['data'] = NO_DATA) =>
+  withdrawal.plutus({ script: scriptInput(p, shelf), redeemer: { data }, amount: 0n })
+
+/** The owner takes back the shelf of a closed account: the ADA the scripts held. */
+export async function reclaimShelf(ownerKeyHash: string, s: AccountScripts, owner: OwnerWallet, onSigned?: (h: string) => void): Promise<string | null> {
+  const refs = [...(await readShelf(ownerKeyHash, s)).values()]
+  if (refs.length === 0) return null
+  const parts = [
+    ...refs.map((utxo) => spend.native({ utxo, script: shelfScript(ownerKeyHash) })),
+    guard.pubKey({ keyHash: ownerKeyHash }),
+  ]
+  return (await run(parts, owner.api, onSigned)).hash
+}
 
 // ---------- the agent (operator) key, held in this browser ----------
 
@@ -349,7 +427,24 @@ export async function createAccount(
     r = { ...r, accountSeed: refOf(seedUtxo) }
     save(r) // the account's address depends on this seed: keep it before sending
     const s = deriveScripts(r, agent.keyHash)
-    const parts = withAccountLovelace(
+    // Huar's rules go on the shelf first (one more signature), without spending the seed.
+    const shelf = await readShelf(r.ownerKeyHash, s)
+    const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
+    if (missing.length > 0) {
+      const at = shelfAddress(r.ownerKeyHash)
+      const put = await run(
+        missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
+        owner.api,
+        (h) => progress('mint', 'confirm', h),
+        refOf(seedUtxo),
+      )
+      for (const u of put.utxos) {
+        if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+      }
+      await waitForWallet(owner, put.hash)
+      progress('mint', 'sign')
+    }
+    const minted = withAccountLovelace(
       walletMintParts({
         script: s.account,
         walletTokenName: ACCOUNT_TOKEN_NAME,
@@ -361,6 +456,8 @@ export async function createAccount(
       }),
       ACCOUNT_MIN_LOVELACE,
     )
+    const parts = [...minted]
+    parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
     const res = await run(parts, owner.api, sent('mint'))
     r = { ...r, steps: { ...r.steps, mint: res.hash }, sent: undefined }
     save(r)
@@ -525,15 +622,11 @@ export async function agentPay(
   })
   // A revocable mandate holds while the owner's anchor is unspent: the payment reads it.
   if (mandate?.revocable) parts.push(referenceInput({ utxo: mandate.revocable }))
-  if (mandate && s.cosign) {
-    // The library invokes every rule with its default redeemer; cosign_above
-    // gets the mandate instead.
-    const cosign = s.cosign
-    const redeemer = mandateRedeemer(s.accountHash, mandate)
-    parts[1] = s.rules.map((script) =>
-      script === cosign ? withdrawal.plutus({ script, redeemer: { data: redeemer }, amount: 0n }) : invokeWithdrawalScript(script),
-    )
-  }
+  // Every rule runs, read from the shelf when it is there. cosign_above gets
+  // the mandate as its redeemer when there is one.
+  const shelf = await readShelf(r.ownerKeyHash, s)
+  const mandateData = mandate && s.cosign ? mandateRedeemer(s.accountHash, mandate) : null
+  parts[1] = s.rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
   let built: Awaited<ReturnType<typeof builder.build>>
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
@@ -588,7 +681,20 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
     admin: s.owner,
     deregisterScripts: s.rules,
   })
-  return (await run(parts, owner.api, onSigned)).hash
+  const shelf = await readShelf(r.ownerKeyHash, s)
+  parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
+  const hash = (await run(parts, owner.api, onSigned)).hash
+  // Then the shelf's ADA comes back too: a second signature, and the close
+  // has already happened if the owner declines it or it fails.
+  if (shelf.size > 0) {
+    try {
+      await waitForWallet(owner, hash)
+      await reclaimShelf(r.ownerKeyHash, s, owner)
+    } catch (err) {
+      console.warn('[huar] the shelf stays for later:', err)
+    }
+  }
+  return hash
 }
 
 // ---------- revocation anchor (spec §5.2) ----------
