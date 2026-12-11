@@ -23,6 +23,8 @@ import {
   createAnchor,
   findAnchor,
   revokeMandates,
+  readRulebook,
+  setAgentFrozen,
   strandedAt,
   sweepAgent,
   topUpAgent,
@@ -138,6 +140,7 @@ const CODES: Record<string, Key> = {
   ACCOUNT_GONE: 'err.accountGone',
   PROVIDER_LIMIT: 'err.providerLimit',
   PROVIDER_DOWN: 'err.providerDown',
+  AGENT_FROZEN: 'err.agentFrozen',
   NO_FUNDS: 'err.noFunds',
   WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
@@ -183,6 +186,8 @@ export default function App() {
   const [accountRef, setAccountRef] = useState<Ref | null>(null)
   // The owner's revocation anchor on chain: revocable mandates name it.
   const [anchor, setAnchor] = useState<Ref | null>(null)
+  // Whether the agent is frozen, as the rulebook on chain says, and a change on its way.
+  const [rulebook, setRulebook] = useState<Rulebook | null>(null)
   const [agentLovelace, setAgentLovelace] = useState<bigint | null>(null)
   const [ownerLovelace, setOwnerLovelace] = useState<bigint | null>(null)
   const [agentAddress, setAgentAddress] = useState<string>('')
@@ -282,6 +287,8 @@ export default function App() {
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
+        const rb = await readRulebook(r, sc).catch(() => null)
+        setRulebook(rb ? { frozen: rb.frozen, pending: rb.pending } : null)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
         // Payments the agent made outside this browser, or before the account
@@ -570,6 +577,34 @@ export default function App() {
     }
   }
 
+  /**
+   * Freezes the agent, or lets it pay again. Freezing revokes every mandate in
+   * the same signature, so nothing the agent holds works while the rulebook's
+   * change waits for its window (about a minute).
+   */
+  async function freezeNow(frozen: boolean): Promise<boolean> {
+    if (!record || !owner) return false
+    setError(null)
+    const resume = rulebook?.pending?.frozen === frozen
+    const spent = frozen && !resume ? anchor : null
+    try {
+      await task(frozen ? 'task.freeze' : 'task.thaw', resume ? 1 : 2, () =>
+        setAgentFrozen(record, owner, frozen, spent, () => undefined),
+      )
+      if (spent) {
+        const same = (m: SignedMandate) => m.revocable?.txHash === spent.txHash && m.revocable.outputIndex === spent.outputIndex
+        persist({ ...record, mandates: (record.mandates ?? []).filter((m) => !same(m)) })
+        setAnchor(null)
+      }
+      setRulebook({ frozen, pending: null })
+      return true
+    } catch (e) {
+      setError(friendly(e, t))
+      await refresh(record, owner)
+      return false
+    }
+  }
+
   function forgetMandate(signedAt: number) {
     if (!record) return
     persist({ ...record, mandates: (record.mandates ?? []).filter((m) => m.signedAt !== signedAt) })
@@ -704,6 +739,8 @@ export default function App() {
             onForgetMandate={forgetMandate}
             anchor={anchor}
             onRevoke={revokeNow}
+            rulebook={rulebook}
+            onFreeze={freezeNow}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -1065,6 +1102,8 @@ function Open({
   onForgetMandate,
   anchor,
   onRevoke,
+  rulebook,
+  onFreeze,
 }: {
   record: AccountRecord
   now: number
@@ -1090,6 +1129,8 @@ function Open({
   onForgetMandate: (signedAt: number) => void
   anchor: Ref | null
   onRevoke: () => Promise<boolean>
+  rulebook: Rulebook | null
+  onFreeze: (frozen: boolean) => Promise<boolean>
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -1142,7 +1183,8 @@ function Open({
   const attackStoppers: Stopper[] = attackAmount
     ? stoppersOf({ payee: attacker, lovelace: attackAmount, approved: approvedList, spent, cap, cosignAt })
     : []
-  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !hasKey
+  const frozen = !!rulebook?.frozen
+  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'frozen' | 'cosign' | 'ok' = !hasKey
     ? 'nokey'
     : noFuel
     ? 'fuel'
@@ -1154,7 +1196,9 @@ function Open({
       ? 'over'
       : unapproved
         ? 'payee'
-        : needsOwner
+        : frozen
+          ? 'frozen'
+          : needsOwner
           ? 'cosign'
           : 'ok'
   const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
@@ -1165,6 +1209,7 @@ function Open({
   const [closeBusy, setCloseBusy] = useState(false)
   // A payment, a deposit and a close all spend the account's one output: only
   // one of them can be in flight, or the second spends an output that is gone.
+  const [freezing, setFreezing] = useState(false)
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
   const [memo, setMemo] = useState('')
@@ -1420,6 +1465,10 @@ function Open({
           </h2>
           <p className="role-tag is-agent">{t('console.who')}</p>
           <p className="muted">{t('console.lede')}</p>
+          <FreezeSwitch rulebook={rulebook} mandates={!!anchor} disabled={accountBusy || freezing} busy={freezing} walletName={ownerName} onFreeze={async (f) => {
+            setFreezing(true)
+            await onFreeze(f).finally(() => setFreezing(false))
+          }} />
         </div>
         <div className="console-grid">
           <div className="field">
@@ -1521,6 +1570,11 @@ function Open({
                 <b>{t('console.notApproved')}</b> {t('console.notApproved.d')}
               </>
             )}
+            {verdict === 'frozen' && (
+              <>
+                <b>{t('console.frozen')}</b> {t('console.frozen.d', { wallet: ownerName })}
+              </>
+            )}
             {verdict === 'cosign' && (
               <>
                 <b>{t('console.needsYou', { x: fmtAda(cosignAt ?? 0n) })}</b>{' '}
@@ -1534,7 +1588,11 @@ function Open({
             )}
           </div>
           <div className="console-actions">
-            {verdict === 'cosign' ? (
+            {verdict === 'frozen' ? (
+              <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
+                <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
+              </button>
+            ) : verdict === 'cosign' ? (
               <>
                 {cover && (
                   <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo, cover)}>
@@ -1600,6 +1658,52 @@ function Open({
  * The outcome of the payment just sent, where it was sent from: paid, refused
  * by a rule on chain, or never sent. The ledger keeps the full stub.
  */
+type Rulebook = { frozen: boolean; pending: { frozen: boolean; at: number } | null }
+
+/**
+ * The agent's freeze switch. Frozen, the rulebook names the owner instead of
+ * the agent: no payment leaves without the owner's signature, mandate or not.
+ */
+function FreezeSwitch({
+  rulebook,
+  mandates,
+  disabled,
+  busy,
+  walletName,
+  onFreeze,
+}: {
+  rulebook: Rulebook | null
+  /** The owner has an anchor on chain: freezing revokes the mandates that name it. */
+  mandates: boolean
+  disabled: boolean
+  busy: boolean
+  walletName: string
+  onFreeze: (frozen: boolean) => Promise<void>
+}) {
+  const { t } = useI18n()
+  if (!rulebook) return null
+  const { frozen, pending } = rulebook
+  // A change proposed and never applied (the tab closed in between): finish it.
+  const unfinished = pending && pending.frozen !== frozen ? pending.frozen : null
+  return (
+    <div className={`freeze ${frozen ? 'is-frozen' : ''}`}>
+      <p className="freeze-state">
+        <b>{frozen ? t('freeze.on') : t('freeze.off')}</b> {frozen ? t('freeze.on.d') : t('freeze.off.d')}
+      </p>
+      {unfinished !== null ? (
+        <button type="button" className="btn small" disabled={disabled} onClick={() => onFreeze(unfinished)}>
+          {busy ? t('freeze.busy', { wallet: walletName }) : unfinished ? t('freeze.finish') : t('thaw.finish')}
+        </button>
+      ) : (
+        <button type="button" className={`btn small ${frozen ? '' : 'danger'}`} disabled={disabled} onClick={() => onFreeze(!frozen)}>
+          {busy ? t('freeze.busy', { wallet: walletName }) : frozen ? t('thaw.do') : t('freeze.do')}
+        </button>
+      )}
+      {unfinished === null && <span className="hint">{frozen ? t('thaw.d') : mandates ? t('freeze.d') : t('freeze.d.plain')}</span>}
+    </div>
+  )
+}
+
 function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: string) => string }) {
   const { t } = useI18n()
   const [since] = useState(() => Date.now())

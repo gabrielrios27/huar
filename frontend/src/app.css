@@ -1626,3 +1626,41 @@ button.linkish {
 .ticket.is-queued .ticket-state {
   color: var(--ink-2);
 }
+
+/* ============================================================
+   The agent's freeze switch, under the console's heading
+   ============================================================ */
+.freeze {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: var(--paper);
+}
+
+.freeze-state {
+  flex: 1 1 18rem;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.freeze-state b {
+  color: var(--ink);
+}
+
+.freeze .hint {
+  flex-basis: 100%;
+}
+
+.freeze.is-frozen {
+  border-color: var(--refuse);
+  background: var(--refuse-tint);
+}
+
+.freeze.is-frozen .freeze-state b {
+  color: var(--refuse);
+}

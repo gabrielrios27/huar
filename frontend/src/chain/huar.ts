@@ -1,7 +1,9 @@
 import {
+  applyParts,
   feeCapScript,
   launchParts,
   lovelaceSpendingPeriodLimitScript,
+  proposeParts,
   SETTINGS_TOKEN_NAME,
   type SettingsDatum,
   settingsScript,
@@ -860,6 +862,8 @@ export async function agentPay(
   const s = deriveScripts(r, agent.keyHash)
   const [accountUtxo, settingsUtxo] = await Promise.all([findAccountUtxo(s), findSettingsUtxo(s, r.settingsRef)])
   if (!accountUtxo || !settingsUtxo) throw new Error('ACCOUNT_GONE')
+  // Frozen, the agent's key alone cannot start a payment: say so instead of building one.
+  if (!cosigner && rulebookOf(settingsUtxo, r.ownerKeyHash, agent.keyHash)?.frozen) throw new Error('AGENT_FROZEN')
   // The chain is the source of truth for what was spent this week.
   const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const w = capAfter(state, r.periodMs, lovelace)
@@ -1035,6 +1039,159 @@ export async function revokeMandates(r: AccountRecord, owner: OwnerWallet, ancho
     guard.pubKey({ keyHash: r.ownerKeyHash }),
   ]
   return (await run(parts, owner, onSigned)).hash
+}
+
+// ---------- freezing the agent (the rulebook's operators) ----------
+
+/**
+ * Who may start a payment is the rulebook's `current` config. Frozen, it names
+ * the owner instead of the agent: the agent's key alone moves nothing, with a
+ * mandate or without one, and a payment the owner co-signs still goes through.
+ */
+export type RulebookState = {
+  utxo: UTxO
+  /** The config in force names the owner, not the agent. */
+  frozen: boolean
+  /** A change proposed and not applied yet: the state it leads to, and from when it can be applied. */
+  pending: { frozen: boolean; at: number } | null
+}
+
+const agentConfig = (agentKeyHash: string) => walletConfigToData({ members: [agentKeyHash], threshold: 1 })
+const ownerConfig = (ownerKeyHash: string) => walletConfigToData({ members: [ownerKeyHash], threshold: 1 })
+
+/** The rulebook as the chain holds it. */
+export async function readRulebook(r: AccountRecord, s: AccountScripts): Promise<RulebookState | null> {
+  const utxo = await findSettingsUtxo(s, r.settingsRef)
+  return utxo ? rulebookOf(utxo, r.ownerKeyHash, s.agentKeyHash) : null
+}
+
+function rulebookOf(utxo: UTxO, ownerKeyHash: string, agentKeyHash: string): RulebookState | null {
+  if (!utxo.output.plutusData) return null
+  type D = { fields?: D[]; list?: D[]; bytes?: string; int?: bigint; constructor?: bigint }
+  const d = deserializeDatum<D>(utxo.output.plutusData)
+  const names = (x: D | undefined, key: string) => JSON.stringify(x ?? {}, (_k, v) => (typeof v === 'bigint' ? String(v) : v)).includes(key)
+  const [current, next, nextApply] = d.fields ?? []
+  // Option: Some is constructor 0 with one field; None is constructor 1.
+  const some = (x: D | undefined) => (x && Number(x.constructor) === 0 && x.fields?.length ? x.fields[0] : null)
+  const nextCfg = some(next)
+  const at = some(nextApply)
+  return {
+    utxo,
+    frozen: names(current, ownerKeyHash) && !names(current, agentKeyHash),
+    pending: nextCfg && at ? { frozen: names(nextCfg, ownerKeyHash) && !names(nextCfg, agentKeyHash), at: Number(at.int) } : null,
+  }
+}
+
+/** How long the proposal may take to land: the apply waits for this window to close. */
+const PROPOSE_WINDOW_MS = 75_000
+
+/**
+ * Freezes the agent (or lets it pay again): the rulebook's change is proposed
+ * and then applied, as the library's rulebook requires, both signed in a row.
+ * Freezing also spends the revocation anchor in the same signature, so every
+ * mandate stops at once, before the change applies.
+ */
+export async function setAgentFrozen(
+  r: AccountRecord,
+  owner: OwnerWallet,
+  frozen: boolean,
+  anchor: Ref | null,
+  onWait: (until: number) => void,
+): Promise<Ref> {
+  await assertSameOwner(owner)
+  const agent = await agentIdentity(r)
+  const s = deriveScripts(r, agent.keyHash)
+  const state = await readRulebook(r, s)
+  if (!state) throw new Error('NO_RULEBOOK')
+  const key = { kind: 'key' as const, hash: r.ownerKeyHash }
+  const value = frozen ? ownerConfig(r.ownerKeyHash) : agentConfig(agent.keyHash)
+  const current = state.frozen ? ownerConfig(r.ownerKeyHash) : agentConfig(agent.keyHash)
+  const asUtxo = (o: PlanOut & { datum?: { data?: { content?: string } } }): UTxO => ({
+    input: { txHash: o.txHash, outputIndex: o.outputIndex },
+    output: {
+      address: o.address,
+      amount: Object.entries(o.value).map(([unit, q]) => ({ unit, quantity: String(q) })),
+      plutusData: o.datum?.data?.content,
+    },
+  })
+  phase('build')
+  const live = new Set((await provider.fetchAddressUTxOs(owner.address)).map((u) => refKey(u.input)))
+  const selectable = (own: string[]) => (u: { txHash: string; outputIndex: number; address: string }) =>
+    u.address !== owner.address || live.has(refKey(u)) || own.includes(u.txHash)
+
+  let plan: TxPlan
+  let nextApply: number
+  if (state.pending && state.pending.frozen === frozen) {
+    // Proposed before and not applied: apply it.
+    nextApply = state.pending.at
+    plan = await builder.plan(
+      { apply: applyParts({ script: s.settings, settingsUtxo: state.utxo, datum: { current, next: value, nextApply }, validFrom: Math.max(nextApply, Date.now() - 60_000), applyAuth: key }) },
+      { payer: owner.api, canSelect: selectable([]) },
+    )
+  } else {
+    const validFrom = Date.now() - 30_000
+    nextApply = validFrom + PROPOSE_WINDOW_MS + 30_000
+    plan = await builder.plan(
+      {
+        propose: [
+          ...proposeParts({
+            script: s.settings,
+            settingsUtxo: state.utxo,
+            datum: { current, next: null, nextApply: null },
+            newValue: value,
+            validFrom,
+            ttlMs: PROPOSE_WINDOW_MS + 30_000,
+            proposeAuth: key,
+            applyDelay: 0,
+          }),
+          ...(frozen && anchor ? [spend.native({ utxo: anchor, script: revocationScript(r.ownerKeyHash) })] : []),
+        ],
+      },
+      { payer: owner.api, canSelect: selectable([]) },
+    )
+    const proposed = (plan.step('propose').outputs as unknown as (PlanOut & { datum?: { data?: { content?: string } } })[]).find((o) => o.address === s.settingsAddress)
+    if (!proposed) throw new Error('NO_RULEBOOK')
+    await plan.add({
+      apply: {
+        parts: applyParts({ script: s.settings, settingsUtxo: asUtxo(proposed), datum: { current, next: value, nextApply }, validFrom: nextApply, applyAuth: key }),
+        canSelect: selectable([plan.step('propose').txHash]),
+      },
+    })
+  }
+  await plan.sign({ signers: ownerSigner(owner, () => undefined) })
+  const told = new Set<string>()
+  const tell = () => {
+    for (const st of plan.steps) {
+      if (st.status === 'sent' && !told.has(st.txHash)) {
+        told.add(st.txHash)
+        phase('block', st.txHash)
+      }
+    }
+  }
+  const id = setInterval(tell, 1000)
+  // One wait, told once: the clock in the dock counts the whole of it.
+  let holding = false
+  try {
+    for (;;) {
+      try {
+        await plan.run({ signers: ownerSigner(owner, () => undefined), timeoutMs: 600_000 })
+        break
+      } catch (err) {
+        const e = err as { code?: string; details?: { waitMs?: number } }
+        if (e.code !== 'NOT_YET_VALID') throw err
+        // The rulebook applies a change only once its proposal's window has closed.
+        if (!holding) phase('hold')
+        holding = true
+        onWait(Date.now() + (e.details?.waitMs ?? 5000))
+        await new Promise((ok) => setTimeout(ok, (e.details?.waitMs ?? 5000) + 1000))
+      }
+    }
+  } finally {
+    clearInterval(id)
+  }
+  const applied = plan.step('apply')
+  const out = (applied.outputs as unknown as PlanOut[]).find((o) => o.address === s.settingsAddress)
+  return out ? { txHash: applied.txHash, outputIndex: out.outputIndex } : refOf(state.utxo)
 }
 
 // ---------- formatting ----------
