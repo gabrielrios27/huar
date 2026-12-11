@@ -36,6 +36,7 @@ import {
   serializeNativeScript,
   spend,
   TxBuilder,
+  type TxPlan,
   type UTxO,
   withdrawal,
 } from '@meshsdk/core'
@@ -386,6 +387,15 @@ export async function createAccount(
     progress(step, 'confirm', hash)
   }
 
+  // A new issue goes as one plan: every transaction built at once, signed in
+  // a row, then sent in order, each as soon as the one before is in a block.
+  // The steps below remain for an issue started before (11 December 2026).
+  if (r.plan && !r.steps.mint) {
+    r = await resumeIssuePlan(r, owner, save, progress)
+  } else if (!r.steps.launch && !r.sent) {
+    r = await issueAsPlan(r, owner, agent, save, progress)
+  }
+
   // 1. The rulebook (settings): the agent is the only operator. The same
   //    transaction gives the agent the ADA it needs for its own fees.
   if (!r.steps.launch) {
@@ -536,6 +546,184 @@ export async function createAccount(
     save(r)
     progress('deposit', 'done', res.hash)
   }
+  return r
+}
+
+// ---------- issuing as one plan ----------
+
+/** The steps of an issue plan, in their order. */
+type IssueStep = 'launch' | 'shelf' | 'mint'
+
+/** The seed of the account's one-shot policy: an output the rulebook's transaction makes for it. */
+const ACCOUNT_SEED_LOVELACE = 2n * ADA
+
+type PlanOut = { txHash: string; outputIndex: number; address: string; label?: string; value: { lovelace?: bigint | string } }
+
+/** The owner's wallet as the plan's signer: each signature it asks for is one more in the dock. */
+function ownerSigner(owner: OwnerWallet, onAsk: () => void) {
+  return {
+    signTx: (tx: string, partialSign?: boolean) => {
+      onAsk()
+      phase('sign')
+      return owner.api.signTx(tx, partialSign)
+    },
+  }
+}
+
+async function issueAsPlan(
+  r: AccountRecord,
+  owner: OwnerWallet,
+  agent: { keyHash: string; address: string },
+  save: (r: AccountRecord) => void,
+  progress: Progress,
+): Promise<AccountRecord> {
+  phase('build')
+  // Only outputs the chain still holds, and the plan's own: a wallet that
+  // lags lists outputs already spent.
+  const live = new Set((await provider.fetchAddressUTxOs(owner.address)).map((u) => refKey(u.input)))
+  const selectable = (own: string[]) => (u: { txHash: string; outputIndex: number; address: string }) =>
+    u.address !== owner.address || live.has(refKey(u)) || own.includes(u.txHash)
+  const seed = pickSeed((await provider.fetchAddressUTxOs(owner.address)))
+  const settings = settingsScript({
+    seedUtxo: seed.input,
+    proposeAuth: { kind: 'key', hash: r.ownerKeyHash },
+    applyAuth: { kind: 'key', hash: r.ownerKeyHash },
+    applyDelay: 0,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  })
+  const settingsAddress = settingsScriptAddress(settings, NETWORK_ID)
+  const datum: SettingsDatum = {
+    current: walletConfigToData({ members: [agent.keyHash], threshold: 1 }),
+    next: null,
+    nextApply: null,
+  }
+  const plan = await builder.plan(
+    {
+      launch: [
+        ...launchParts({ script: settings, seedUtxo: seed, datum, applyAuth: { kind: 'key', hash: r.ownerKeyHash } }),
+        output({ address: agent.address, value: { lovelace: AGENT_FUEL }, label: 'agent-fuel' }),
+        output({ address: owner.address, value: { lovelace: ACCOUNT_SEED_LOVELACE }, label: 'account-seed' }),
+      ],
+    },
+    { payer: owner.api, canSelect: selectable([]) },
+  )
+  const launch = plan.step('launch')
+  const outs = launch.outputs as unknown as PlanOut[]
+  const settingsOut = outs.find((o) => o.address === settingsAddress)
+  const seedOut = outs.find((o) => o.label === 'account-seed')
+  if (!settingsOut || !seedOut) throw new Error('NO_RULEBOOK')
+  // The account's address depends on this seed: keep it before anything is signed.
+  r = {
+    ...r,
+    settingsSeed: refOf(seed),
+    settingsRef: { txHash: launch.txHash, outputIndex: settingsOut.outputIndex },
+    accountSeed: { txHash: seedOut.txHash, outputIndex: seedOut.outputIndex },
+    depositInMint: true,
+  }
+  save(r)
+  const s = deriveScripts(r, agent.keyHash)
+
+  // Huar's two larger rules, published where the mint can read them.
+  const shelf = await readShelf(r.ownerKeyHash, s)
+  const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
+  const own = [launch.txHash]
+  if (missing.length > 0) {
+    const at = shelfAddress(r.ownerKeyHash)
+    await plan.add({
+      shelf: {
+        parts: missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p, label: `shelf-${hashOf(p)}` })),
+        canSelect: selectable(own),
+      },
+    })
+    const put = plan.step('shelf')
+    for (const p of missing) {
+      const o = (put.outputs as unknown as PlanOut[]).find((x) => x.label === `shelf-${hashOf(p)}`)
+      if (o) shelf.set(hashOf(p), { txHash: put.txHash, outputIndex: o.outputIndex })
+    }
+    own.push(put.txHash)
+  }
+
+  // The account, with its first deposit and its rules registered.
+  const seedUtxo: UTxO = {
+    input: { txHash: seedOut.txHash, outputIndex: seedOut.outputIndex },
+    output: { address: owner.address, amount: [{ unit: 'lovelace', quantity: String(seedOut.value.lovelace) }] },
+  }
+  const minted = withAccountLovelace(
+    walletMintParts({
+      script: s.account,
+      walletTokenName: ACCOUNT_TOKEN_NAME,
+      seedUtxo,
+      datum: s.datumWith(0, 0),
+      admin: s.owner,
+      registerScripts: s.rules,
+      networkId: NETWORK_ID,
+    }),
+    ACCOUNT_MIN_LOVELACE + BigInt(r.depositLovelace),
+  )
+  const parts = [...minted]
+  parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
+  await plan.add({ mint: { parts, canSelect: selectable(own) } })
+  if (missing.length === 0) {
+    r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
+    progress('shelf', 'done')
+  }
+  r = { ...r, plan: plan.toJSON() }
+  save(r)
+
+  // Every signature now, one after the other.
+  const order = plan.steps.map((x) => x.name as IssueStep)
+  let asked = 0
+  try {
+    await plan.sign({ signers: ownerSigner(owner, () => progress(order[asked++] ?? 'mint', 'sign')) })
+  } catch (err) {
+    // Nothing was sent: the next try builds a new plan.
+    r = { ...r, plan: undefined }
+    save(r)
+    throw err
+  }
+  r = { ...r, plan: plan.toJSON() }
+  save(r)
+  return runIssuePlan(plan, r, owner, save, progress)
+}
+
+async function resumeIssuePlan(r: AccountRecord, owner: OwnerWallet, save: (r: AccountRecord) => void, progress: Progress) {
+  const plan = await builder.resume(r.plan as Parameters<typeof builder.resume>[0], { payer: owner.api })
+  return runIssuePlan(plan, r, owner, save, progress)
+}
+
+/** Sends the plan's transactions in order, telling each one's progress, and keeps the record in step. */
+async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, save: (r: AccountRecord) => void, progress: Progress) {
+  const told = new Map<string, string>()
+  const tell = () => {
+    for (const st of plan.steps) {
+      const name = st.name as IssueStep
+      const state = st.status === 'included' || st.status === 'final' ? 'done' : st.status === 'sent' ? 'confirm' : null
+      if (!state || told.get(name) === state) continue
+      told.set(name, state)
+      progress(name, state, st.txHash)
+      if (state === 'confirm') phase('block', st.txHash)
+      if (state === 'done') {
+        r = { ...r, steps: { ...r.steps, [name]: st.txHash, ...(name === 'mint' ? { deposit: st.txHash } : {}) } }
+        save(r)
+      }
+    }
+  }
+  const id = setInterval(tell, 1000)
+  try {
+    await plan.run({ signers: ownerSigner(owner, () => undefined), timeoutMs: 600_000 })
+  } catch (err) {
+    tell()
+    // A plan that can no longer land is dropped: what landed is in the record,
+    // and the steps below carry on from there.
+    r = { ...r, plan: plan.status === 'stopped' ? undefined : plan.toJSON() }
+    save(r)
+    throw err
+  } finally {
+    clearInterval(id)
+  }
+  tell()
+  r = { ...r, status: r.steps.mint ? 'open' : r.status, plan: r.steps.mint ? undefined : plan.toJSON() }
+  save(r)
   return r
 }
 
@@ -740,18 +928,43 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
   })
   const shelf = await readShelf(r.ownerKeyHash, s)
   parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
-  const hash = (await run(parts, owner, onSigned)).hash
-  // Then the shelf's ADA comes back too: a second signature, and the close
-  // has already happened if the owner declines it or it fails.
-  if (shelf.size > 0) {
-    try {
-      await waitForWallet(owner, hash)
-      await reclaimShelf(r.ownerKeyHash, s, owner)
-    } catch (err) {
-      console.warn('[huar] the shelf stays for later:', err)
+  if (shelf.size === 0) return (await run(parts, owner, onSigned)).hash
+  // The close and the shelf's ADA back, as one plan: both signatures in a row,
+  // then sent in order, the second as soon as the first is in a block.
+  phase('build')
+  const live = new Set((await provider.fetchAddressUTxOs(owner.address)).map((u) => refKey(u.input)))
+  const selectable = (own: string[]) => (u: { txHash: string; outputIndex: number; address: string }) =>
+    u.address !== owner.address || live.has(refKey(u)) || own.includes(u.txHash)
+  const plan = await builder.plan({ close: parts }, { payer: owner.api, canSelect: selectable([]) })
+  const closeHash = plan.step('close').txHash
+  await plan.add({
+    reclaim: {
+      parts: [...[...shelf.values()].map((utxo) => spend.native({ utxo, script: shelfScript(r.ownerKeyHash) })), guard.pubKey({ keyHash: r.ownerKeyHash })],
+      canSelect: selectable([closeHash]),
+    },
+  })
+  await plan.sign({ signers: ownerSigner(owner, () => undefined) })
+  const told = new Set<string>()
+  const tell = () => {
+    for (const st of plan.steps) {
+      if (st.status !== 'sent' || told.has(st.txHash)) continue
+      told.add(st.txHash)
+      phase('block', st.txHash)
+      if (st.name === 'close') onSigned(st.txHash)
     }
   }
-  return hash
+  const id = setInterval(tell, 1000)
+  try {
+    await plan.run({ signers: ownerSigner(owner, () => undefined), timeoutMs: 600_000 })
+  } catch (err) {
+    // The close is what matters: when it landed, the shelf can come back later.
+    const closed = plan.step('close').status
+    if (closed !== 'included' && closed !== 'final') throw err
+    console.warn('[huar] the shelf stays for later:', err)
+  } finally {
+    clearInterval(id)
+  }
+  return closeHash
 }
 
 // ---------- revocation anchor (spec §5.2) ----------
