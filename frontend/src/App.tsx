@@ -60,6 +60,7 @@ import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/ico
 import { Ledger, RULE } from './ui/Ledger'
 import { WeekChart } from './ui/WeekChart'
 import { ParticleUnderline } from './ui/ParticleUnderline'
+import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
 import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
@@ -1438,6 +1439,12 @@ function Open({
     el.classList.remove('sheen')
     void el.offsetWidth
     el.classList.add('sheen')
+    // The paid amount leaves the rosette for its new stub in the ledger.
+    const rosette = el.querySelector('.rosette')
+    requestAnimationFrame(() => {
+      const stub = document.querySelector('.stubs > li')
+      if (rosette && stub) flowBetween(rosette, stub, getComputedStyle(el).getPropertyValue('--act').trim() || '#2c4aa0')
+    })
   }, [flash])
 
   return (
