@@ -270,7 +270,7 @@ export default function App() {
       // here so it still happens if the tab was closed right after the close.
       if (r.status === 'closed' && o && fuel !== null && fuel >= 2n * ADA && !sweeping.current) {
         sweeping.current = true
-        sweepAgent(r, o.address)
+        task('task.sweep', 0, () => sweepAgent(r, o.address))
           .catch(() => null)
           .finally(() => {
             sweeping.current = false
