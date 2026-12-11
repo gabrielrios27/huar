@@ -102,3 +102,16 @@ export function archiveRecord(r: AccountRecord): void {
     // storage full or unreadable: starting over still works
   }
 }
+
+/** The archived copy of the account a restored record describes, if this browser kept one. */
+export function archivedTwin(r: AccountRecord): AccountRecord | null {
+  try {
+    const raw = localStorage.getItem(archiveKey(r.ownerKeyHash))
+    const list = raw ? (JSON.parse(raw) as AccountRecord[]) : []
+    const same = (x: AccountRecord) =>
+      x.accountSeed?.txHash === r.accountSeed?.txHash && x.accountSeed?.outputIndex === r.accountSeed?.outputIndex && x.agentWords.length > 0
+    return [...list].reverse().find(same) ?? null
+  } catch {
+    return null
+  }
+}
