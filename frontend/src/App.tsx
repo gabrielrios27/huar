@@ -23,6 +23,7 @@ import {
   createAnchor,
   findAnchor,
   revokeMandates,
+  requestApproval,
   readRulebook,
   setAgentFrozen,
   strandedAt,
@@ -41,11 +42,13 @@ import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
+import { answeredIn, type ApprovalRequest, openRequests, requestsFrom } from './chain/requests'
 import { stoppersOf } from './chain/rules'
 import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
 import { task } from './chain/activity'
 import { ActivityDock } from './ui/ActivityDock'
+import { RequestsInbox } from './ui/Requests'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
 import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
@@ -262,6 +265,12 @@ export default function App() {
 
   const sweeping = useRef(false)
   const seenTxs = useRef(new Set<string>())
+  // Approval requests: every one seen on chain, and the ones a payment answered.
+  const seenAgentTxs = useRef(new Set<string>())
+  const asked = useRef(new Map<string, ApprovalRequest>())
+  const answered = useRef(new Set<string>())
+  const reqAccount = useRef<string | null>(null)
+  const [requests, setRequests] = useState<ApprovalRequest[]>([])
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -294,9 +303,26 @@ export default function App() {
         // Payments the agent made outside this browser, or before the account
         // was restored here, are read back from the chain into the ledger.
         const sup = (await agentOf(supplierWords()).then((x) => x.address, () => ''))
-        const found = await chainTxs(sc.accountAddress, seenTxs.current)
-          .then((txs) => paymentsFromChain(txs, { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: [...(r.approved ?? []), { address: sup, label: 'console.supplier' }] }))
-          .catch(() => [])
+        const accTxs = await chainTxs(sc.accountAddress, seenTxs.current).catch(() => [])
+        const acctId = { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME }
+        for (const id of answeredIn(accTxs, acctId)) answered.current.add(id)
+        let found: ReturnType<typeof paymentsFromChain> = []
+        try {
+          found = paymentsFromChain(accTxs, { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: [...(r.approved ?? []), { address: sup, label: 'console.supplier' }] })
+        } catch {
+          found = []
+        }
+        // Requests the agent wrote on chain, read from its own address.
+        if (reqAccount.current !== sc.accountHash) {
+          reqAccount.current = sc.accountHash
+          asked.current = new Map()
+          seenAgentTxs.current = new Set()
+        }
+        if (agent.address) {
+          const agentTxs = await chainTxs(agent.address, seenAgentTxs.current).catch(() => [])
+          for (const q of requestsFrom(agentTxs, sc.accountHash, agent.address)) asked.current.set(q.id, q)
+        }
+        setRequests(openRequests([...asked.current.values()], answered.current, r.declinedRequests ?? [], Date.now()))
         if (found.length)
           setRecord((cur) => {
             if (!cur || cur.ownerKeyHash !== r.ownerKeyHash || cur.accountSeed?.txHash !== r.accountSeed?.txHash) return cur
@@ -418,6 +444,7 @@ export default function App() {
     record: AccountRecord,
     memo: string,
     mandate?: SignedMandate,
+    answers?: string,
   ) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
@@ -429,12 +456,16 @@ export default function App() {
     }
     try {
       const out = await task(cosign ? 'task.payCosign' : mandate ? 'task.payMandate' : 'task.pay', cosign ? 1 : 0, () =>
-        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate),
+        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate, answers),
       )
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
         update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined, byMandate: mandate ? true : undefined })
+        if (answers) {
+          answered.current.add(answers)
+          setRequests((qs) => qs.filter((q) => q.id !== answers))
+        }
         setFlash((f) => f + 1)
       } else {
         update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
@@ -451,6 +482,39 @@ export default function App() {
       setShudder((s) => s + 1)
     }
     refresh(r, owner)
+  }
+
+  /** The agent asks the owner, on chain, for a payment it cannot make alone. */
+  async function askOwner(payee: string, amount: bigint, memo: string, why: string): Promise<boolean> {
+    if (!record) return false
+    setError(null)
+    try {
+      const id = await task('task.request', 0, () => requestApproval(record, payee, amount, memo.trim() || undefined, why))
+      const q: ApprovalRequest = { id, at: Date.now(), payee, lovelace: amount, ...(memo.trim() ? { memo: memo.trim() } : {}), why }
+      asked.current.set(id, q)
+      setRequests((qs) => [q, ...qs.filter((x) => x.id !== id)])
+      return true
+    } catch (e) {
+      setError(friendly(e, t))
+      return false
+    }
+  }
+
+  /** The owner approves a request: the agent pays it with the owner's signature, naming the request. */
+  async function approveRequest(q: ApprovalRequest, label: string) {
+    if (!record || !owner) return
+    setSending(true)
+    try {
+      await payNow(q.payee, label, q.lovelace, true, record, q.memo ?? '', undefined, q.id)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function declineRequest(id: string) {
+    if (!record) return
+    persist({ ...record, declinedRequests: [...(record.declinedRequests ?? []), id] })
+    setRequests((qs) => qs.filter((q) => q.id !== id))
   }
 
   async function addFunds(amount: bigint) {
@@ -741,6 +805,10 @@ export default function App() {
             onRevoke={revokeNow}
             rulebook={rulebook}
             onFreeze={freezeNow}
+            requests={requests}
+            onAsk={askOwner}
+            onApprove={approveRequest}
+            onDecline={declineRequest}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -1104,6 +1172,10 @@ function Open({
   onRevoke,
   rulebook,
   onFreeze,
+  requests,
+  onAsk,
+  onApprove,
+  onDecline,
 }: {
   record: AccountRecord
   now: number
@@ -1131,6 +1203,10 @@ function Open({
   onRevoke: () => Promise<boolean>
   rulebook: Rulebook | null
   onFreeze: (frozen: boolean) => Promise<boolean>
+  requests: ApprovalRequest[]
+  onAsk: (payee: string, amount: bigint, memo: string, why: string) => Promise<boolean>
+  onApprove: (q: ApprovalRequest, label: string) => Promise<void>
+  onDecline: (id: string) => void
 }) {
   const { t } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -1210,6 +1286,22 @@ function Open({
   // A payment, a deposit and a close all spend the account's one output: only
   // one of them can be in flight, or the second spends an output that is gone.
   const [freezing, setFreezing] = useState(false)
+  const [asking, setAsking] = useState(false)
+  // The agent leaves the payment for the owner to approve later, from any browser.
+  const askButton = (why: string) => (
+    <button
+      type="button"
+      className="btn ghost"
+      disabled={!canSend || asking}
+      onClick={async () => {
+        if (!amountL) return
+        setAsking(true)
+        await onAsk(payee, amountL, memo, why).finally(() => setAsking(false))
+      }}
+    >
+      {asking ? t('request.asking') : t('request.ask')}
+    </button>
+  )
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
   const [memo, setMemo] = useState('')
@@ -1458,6 +1550,19 @@ function Open({
         </div>
       </section>
 
+      <RequestsInbox
+        requests={requests}
+        spent={spent}
+        cap={cap}
+        approved={approvedList.length > 0 ? approvedList : supplierAddr ? [{ address: supplierAddr, label: 'console.supplier' }] : []}
+        restricted={approvedList.length > 0}
+        labelOf={labelOf}
+        walletName={ownerName}
+        disabled={accountBusy}
+        onApprove={onApprove}
+        onDecline={onDecline}
+      />
+
       <section className="console" aria-labelledby="console-title">
         <div className="console-head">
           <h2 id="console-title" className="wide">
@@ -1589,9 +1694,12 @@ function Open({
           </div>
           <div className="console-actions">
             {verdict === 'frozen' ? (
-              <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
-                <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
-              </button>
+              <>
+                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
+                  <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
+                </button>
+                {askButton(t('request.why.frozen'))}
+              </>
             ) : verdict === 'cosign' ? (
               <>
                 {cover && (
@@ -1603,6 +1711,7 @@ function Open({
                 <button type="button" className={`btn ${cover ? 'ghost' : ''}`} disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
                   <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
                 </button>
+                {askButton(t('request.why.cosign', { x: fmtAda(cosignAt ?? 0n) }))}
                 <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo)}>
                   {t('console.withoutMe')}
                 </button>

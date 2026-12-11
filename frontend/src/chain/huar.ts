@@ -29,6 +29,7 @@ import {
   MeshWallet,
   type NativeScript,
   message,
+  metadata,
   output,
   type PartEntry,
   type Payer,
@@ -43,6 +44,7 @@ import {
   withdrawal,
 } from '@meshsdk/core'
 import { phase, settle } from './activity'
+import { answerMetadata, REQUEST_LABEL, requestMetadata } from './requests'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
@@ -855,6 +857,8 @@ export async function agentPay(
   memo?: string,
   /** A mandate the owner signed, standing in for their signature above the co-sign amount. */
   mandate?: SignedMandate,
+  /** The approval request this payment answers: named on chain, so every browser sees it done. */
+  answers?: string,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -896,7 +900,11 @@ export async function agentPay(
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
     // before anything is signed or sent.
-    built = await builder.build(memo ? [...parts, message({ text: memo })] : parts, { payer: agent.wallet })
+    const extra = [
+      ...(memo ? [message({ text: memo })] : []),
+      ...(answers ? [metadata({ metadataLabel: REQUEST_LABEL, value: answerMetadata(answers) })] : []),
+    ]
+    built = await builder.build([...parts, ...extra], { payer: agent.wallet })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
@@ -1192,6 +1200,43 @@ export async function setAgentFrozen(
   const applied = plan.step('apply')
   const out = (applied.outputs as unknown as PlanOut[]).find((o) => o.address === s.settingsAddress)
   return out ? { txHash: applied.txHash, outputIndex: out.outputIndex } : refOf(state.utxo)
+}
+
+// ---------- approval requests ----------
+
+/**
+ * The agent asks the owner for a payment it cannot make alone. The request is
+ * a transaction from the agent to itself carrying the request as metadata
+ * (about 0.17 ADA in fees, from the agent's fuel): the owner's app reads it
+ * from the agent's address, in any browser. Nothing leaves the account.
+ */
+export async function requestApproval(r: AccountRecord, payee: string, lovelace: bigint, memo?: string, why?: string): Promise<string> {
+  if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
+  const agent = await agentOf(r.agentWords)
+  const s = deriveScripts(r, agent.keyHash)
+  const send = async () => {
+    phase('build')
+    const built = await builder.build([metadata({ metadataLabel: REQUEST_LABEL, value: requestMetadata(s.accountHash, payee, lovelace, memo, why) })], {
+      payer: agent.wallet,
+    })
+    await built.sign()
+    await built.submit()
+    return built
+  }
+  let built: Awaited<ReturnType<typeof send>>
+  try {
+    built = await send()
+  } catch (err) {
+    // Right after a payment the provider may still list the agent's output it
+    // spent, and the ledger refuses the request. Asking again once the index
+    // caught up is harmless: at worst the owner sees the same request twice.
+    if ((err as { code?: string }).code !== 'REJECTED') throw err
+    await new Promise((ok) => setTimeout(ok, 20_000))
+    built = await send()
+  }
+  phase('block', built.txHash)
+  await waitForTx(built.txHash).finally(settle)
+  return built.txHash
 }
 
 // ---------- formatting ----------

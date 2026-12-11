@@ -50,6 +50,7 @@ All from contracts-library v0.2.0 (`@contracts-library/meshjs`, `contracts-libra
 | Pay | operator (plus owner above the co-sign threshold) | `walletSpendParts` with every spender script invoked, the shelved ones by reference |
 | Change rules | owner | `walletUpdatePermissionsParts` |
 | Add or remove an operator | owner | settings propose and apply |
+| Ask for approval | operator | no account parts: a transaction from the operator to itself with metadata label 7473 `{v: 1, acct, to, lovelace, memo?, why?}`; the owner approves with a Pay co-signed by the owner that carries `{v: 1, answers: <request tx hash>}` under the same label. Off-chain only: the scripts do not read it |
 | Freeze or thaw the agent | owner | settings `proposeParts` (config `members: [owner]` to freeze, `[operator]` to thaw; freezing also spends the revocation anchor) and `applyParts` once the proposal's validity window has closed, built as one plan and signed in a row |
 | Emergency close | owner | `walletCloseParts`, the shelved scripts deregistered by reference; then the owner spends the shelf back |
 
