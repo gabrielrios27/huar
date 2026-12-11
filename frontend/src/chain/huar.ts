@@ -39,6 +39,7 @@ import {
   type UTxO,
   withdrawal,
 } from '@meshsdk/core'
+import { phase } from './activity'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
@@ -101,9 +102,10 @@ async function run(
 ): Promise<{ hash: string; utxos: UTxO[] }> {
   // `keep`: an output of the payer this transaction must not spend.
   const notKept = (u: { txHash: string; outputIndex: number }) => !keep || refKey(u) !== refKey(keep)
+  phase('build')
   if (!isOwner(payer)) {
     const built = await builder.build(parts, { payer, canSelect: notKept })
-    return finish(built, onSigned)
+    return finish(built, onSigned, false)
   }
   // A browser wallet syncs on its own schedule and can still list outputs the
   // chain has spent; the ledger refuses a transaction built on one. Only
@@ -113,7 +115,7 @@ async function run(
   const canSelect = (u: { txHash: string; outputIndex: number; address: string }) =>
     notKept(u) && (u.address !== owner.address || live.has(refKey(u)))
   try {
-    return await finish(await builder.build(parts, { payer: owner.api, canSelect }), onSigned)
+    return await finish(await builder.build(parts, { payer: owner.api, canSelect }), onSigned, true)
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     if (/insufficient|not enough|UTxO Balance/i.test(msg)) {
@@ -124,9 +126,15 @@ async function run(
   }
 }
 
-async function finish(built: Awaited<ReturnType<typeof builder.build>>, onSigned?: (hash: string) => void): Promise<{ hash: string; utxos: UTxO[] }> {
+async function finish(
+  built: Awaited<ReturnType<typeof builder.build>>,
+  onSigned: ((hash: string) => void) | undefined,
+  ownerSigns: boolean,
+): Promise<{ hash: string; utxos: UTxO[] }> {
+  if (ownerSigns) phase('sign')
   await built.sign()
   await built.submit()
+  phase('block', built.txHash)
   onSigned?.(built.txHash)
   const utxos = await waitForTx(built.txHash)
   return { hash: built.txHash, utxos }
@@ -138,6 +146,7 @@ async function finish(built: Awaited<ReturnType<typeof builder.build>>, onSigned
  * the last one makes them spend inputs that are already gone.
  */
 export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutMs = 120_000): Promise<void> {
+  phase('wallet', txHash)
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     try {
@@ -337,7 +346,7 @@ export async function wordsMatchAgent(r: AccountRecord, words: string[]): Promis
 
 // ---------- creating an account: three signatures ----------
 
-export type Progress = (step: 'launch' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
+export type Progress = (step: 'launch' | 'shelf' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
 
 function pickSeed(utxos: UTxO[], avoid?: Ref): UTxO {
   const ok = utxos.filter((u) => !(avoid && u.input.txHash === avoid.txHash && u.input.outputIndex === avoid.outputIndex))
@@ -441,9 +450,12 @@ export async function createAccount(
 
   // 2. The account itself, with its rules registered.
   if (!r.steps.mint && (await landed('mint'))) {
-    r = { ...r, steps: { ...r.steps, mint: r.sent!.hash }, sent: undefined }
+    const hash = r.sent!.hash
+    r = r.depositInMint
+      ? { ...r, status: 'open', steps: { ...r.steps, mint: hash, deposit: hash }, sent: undefined }
+      : { ...r, steps: { ...r.steps, mint: hash }, sent: undefined }
     save(r)
-    progress('mint', 'done', r.steps.mint)
+    progress('mint', 'done', hash)
   }
   if (!r.steps.mint) {
     progress('mint', 'sign')
@@ -459,19 +471,29 @@ export async function createAccount(
     const shelf = await readShelf(r.ownerKeyHash, s)
     const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
     if (missing.length > 0) {
+      progress('shelf', 'sign')
       const at = shelfAddress(r.ownerKeyHash)
       const put = await run(
         missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
         owner,
-        (h) => progress('mint', 'confirm', h),
+        (h) => progress('shelf', 'confirm', h),
         refOf(seedUtxo),
       )
       for (const u of put.utxos) {
         if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
       }
+      r = { ...r, steps: { ...r.steps, shelf: put.hash } }
+      save(r)
+      progress('shelf', 'done', put.hash)
       await waitForWallet(owner, put.hash)
-      progress('mint', 'sign')
+    } else {
+      r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
+      progress('shelf', 'done')
     }
+    progress('mint', 'sign')
+    // The first deposit rides in the same transaction: one signature and one wait fewer.
+    r = { ...r, depositInMint: true }
+    save(r)
     const minted = withAccountLovelace(
       walletMintParts({
         script: s.account,
@@ -482,18 +504,18 @@ export async function createAccount(
         registerScripts: s.rules,
         networkId: NETWORK_ID,
       }),
-      ACCOUNT_MIN_LOVELACE,
+      ACCOUNT_MIN_LOVELACE + BigInt(r.depositLovelace),
     )
     const parts = [...minted]
     parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
     const res = await run(parts, owner, sent('mint'))
-    r = { ...r, steps: { ...r.steps, mint: res.hash }, sent: undefined }
+    r = { ...r, status: 'open', steps: { ...r.steps, mint: res.hash, deposit: res.hash }, sent: undefined }
     save(r)
     progress('mint', 'done', res.hash)
-    await waitForWallet(owner, res.hash)
   }
 
-  // 3. The first deposit.
+  // 3. The first deposit, for an account whose mint did not carry it (issued
+  //    before 11 December 2026 and resumed now).
   if (!r.steps.deposit && (await landed('deposit'))) {
     r = { ...r, status: 'open', steps: { ...r.steps, deposit: r.sent!.hash }, sent: undefined }
     save(r)
@@ -656,6 +678,7 @@ export async function agentPay(
   const mandateData = mandate && s.cosign ? mandateRedeemer(s.accountHash, mandate) : null
   parts[1] = s.rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
   let built: Awaited<ReturnType<typeof builder.build>>
+  phase('build')
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
     // before anything is signed or sent.
@@ -670,8 +693,12 @@ export async function agentPay(
     return { ok: false, ...refusal, ...(refusal.rule === 'cap' ? { after: w.accSpend } : {}) }
   }
   await built.sign() // the agent's key
-  if (cosigner) await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
+  if (cosigner) {
+    phase('sign')
+    await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
+  }
   await built.submit()
+  phase('block', built.txHash)
   onSigned(built.txHash)
   await waitForTx(built.txHash)
   return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
@@ -809,6 +836,7 @@ export async function signMandate(
   await assertSameOwner(owner)
   const s = deriveScripts(r, (await agentIdentity(r)).keyHash)
   const payload = mandatePayload(s.accountHash, terms)
+  phase('sign')
   const res = await owner.mesh.signData(payload, owner.address, false)
   const c = readCose(res.signature, res.key)
   if (c.payload !== payload) throw new Error('MANDATE_OTHER_PAYLOAD')
