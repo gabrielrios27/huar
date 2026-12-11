@@ -458,7 +458,6 @@ export async function createAccount(
     progress('mint', 'done', hash)
   }
   if (!r.steps.mint) {
-    progress('mint', 'sign')
     let seedUtxo: UTxO | undefined
     if (r.accountSeed) {
       seedUtxo = (await provider.fetchUTxOs(r.accountSeed.txHash)).find((u) => u.input.outputIndex === r.accountSeed!.outputIndex)

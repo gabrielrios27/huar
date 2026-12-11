@@ -1592,3 +1592,8 @@ input.memo:focus {
   animation: rise 0.4s var(--ease);
 }
 .mandate-done p { margin: 0; }
+
+/* While the dock is up, the page can scroll past it: it never hides the last row. */
+body:has(.dock) .shell {
+  padding-block-end: 150px;
+}
