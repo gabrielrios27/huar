@@ -184,6 +184,15 @@ pub fn sig_structure(protected: ByteArray, payload: ByteArray) -> ByteArray {
     |> builtin.append_bytearray(bstr(payload))
 }
 
+/// What the owner's wallet signs: a readable tag, then the mandate's CBOR.
+/// The tag keeps a mandate signature from being anything else, and anything
+/// else the owner signs from being a mandate.
+pub const mandate_tag = "huar-mandate-v1:"
+
+pub fn mandate_message(mandate: Mandate) -> ByteArray {
+  builtin.append_bytearray(mandate_tag, cbor.serialise(mandate))
+}
+
 /// The mandate covers this payment: signed by the owner's key, for this
 /// account, at least this outflow, all of it to the mandate's payee, within
 /// its deadline, and spending its named output when it is single-use.
@@ -207,6 +216,8 @@ pub fn mandate_covers(
   }
   and {
     wallet == Script(mandate.account),
+    // One payee output must not satisfy two accounts' mandates at once.
+    no_other_script_inputs(self, wallet),
     blake2b_224(key) == owner,
     outflow <= mandate.max,
     paid_to_approved(self.outputs, [mandate.payee]) >= outflow,
@@ -214,7 +225,7 @@ pub fn mandate_covers(
     single_use_ok,
     verify_ed25519_signature(
       key,
-      sig_structure(protected, cbor.serialise(mandate)),
+      sig_structure(protected, mandate_message(mandate)),
       signature,
     ),
   }

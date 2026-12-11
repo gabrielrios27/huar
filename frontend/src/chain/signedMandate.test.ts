@@ -1,31 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { mandateCovers, mandatePayload, readCose, type SignedMandate } from './signedMandate'
+import { MANDATE_TAG_HEX, mandateCovers, mandatePayload, readCose, type SignedMandate } from './signedMandate'
 
 // The same mandate as on-chain/lib/huar/signed_mandate.test.ak, whose CBOR Aiken
-// prints as below; and a signData result made by MeshJS for that payload.
+// prints as below; and a signData result made by MeshJS for the tagged payload.
 const ACCOUNT = 'bb'.repeat(28)
 const PAYEE = 'addr_test1vp24242424242424242424242424242424242424242424glts28l'
 const AIKEN_M0 =
   'd8799f581cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbd8799fd8799f581c55555555555555555555555555555555555555555555555555555555ffd87a80ff1a01312d001b000001a2658bf200d87a80ff'
 const AIKEN_M1 =
   'd8799f581cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbd8799fd8799f581c55555555555555555555555555555555555555555555555555555555ffd87a80ff1a01312d001b000001a2658bf200d8799fd8799f5820000000000000000000000000000000000000000000000000000000000000000000ffffff'
-const COSE_SIGN1 = '845869a30127045820af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49676164647265737358390039b7ab48e88ca780c36306aa623467239eebe68bd4431c05fdc798045f473da92f801f38cc2086a58b3f57147993bad5fb63c8799de8b371a166686173686564f4585cd8799f581cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbd8799fd8799f581c55555555555555555555555555555555555555555555555555555555ffd87a80ff1a01312d001b000001a2658bf200d87a80ff58406c7a8c4055d7468300d4bef2b001aedba10295aa42f183591160b3a219b8c1929392760ee07e1de846bb604ce99463772b4403d381099eb41470d1007e6ffa0d'
-const COSE_KEY = 'a4010103272006215820af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49'
+const COSE_SIGN1 = '845869a30127045820a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db156761646472657373583900940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a74017cdd9d61c0b0b4507f11b72b9e6084d321f0aa5bc99f129b686ea166686173686564f4586c687561722d6d616e646174652d76313ad8799f581cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbd8799fd8799f581c55555555555555555555555555555555555555555555555555555555ffd87a80ff1a01312d001b000001a2658bf200d87a80ff5840310a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07'
+const COSE_KEY = 'a4010103272006215820a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db15'
 const terms = { payee: PAYEE, max: '20000000', until: 1_797_000_000_000 }
 const zero = { txHash: '00'.repeat(32), outputIndex: 0 }
 
 describe('signed mandates', () => {
   it('serialises a mandate to the bytes cosign_above rebuilds', () => {
-    expect(mandatePayload(ACCOUNT, terms)).toBe(AIKEN_M0)
-    expect(mandatePayload(ACCOUNT, { ...terms, singleUse: zero })).toBe(AIKEN_M1)
+    expect(mandatePayload(ACCOUNT, terms)).toBe(MANDATE_TAG_HEX + AIKEN_M0)
+    expect(mandatePayload(ACCOUNT, { ...terms, singleUse: zero })).toBe(MANDATE_TAG_HEX + AIKEN_M1)
+    expect(Buffer.from(MANDATE_TAG_HEX, 'hex').toString()).toBe('huar-mandate-v1:')
   })
 
   it('reads the pieces of a signData result', () => {
     const c = readCose(COSE_SIGN1, COSE_KEY)
-    expect(c.payload).toBe(AIKEN_M0)
-    expect(c.protected).toBe('a30127045820af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49676164647265737358390039b7ab48e88ca780c36306aa623467239eebe68bd4431c05fdc798045f473da92f801f38cc2086a58b3f57147993bad5fb63c8799de8b371')
-    expect(c.signature).toBe('6c7a8c4055d7468300d4bef2b001aedba10295aa42f183591160b3a219b8c1929392760ee07e1de846bb604ce99463772b4403d381099eb41470d1007e6ffa0d')
-    expect(c.key).toBe('af156f13bf98a28a09748b76d07930653e307d1c2a20bb208d32835d899c7a49')
+    expect(c.payload).toBe(MANDATE_TAG_HEX + AIKEN_M0)
+    expect(c.protected).toBe('a30127045820a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db156761646472657373583900940bf28e1fc5ef4ba4851fc03f930f52268824abda640980c4fff07a74017cdd9d61c0b0b4507f11b72b9e6084d321f0aa5bc99f129b686e')
+    expect(c.signature).toBe('310a7cc12a22952a7c4efebb6ccf350e890d8eb786e1a2fea0fa20ad7cd1d84f858760b10290a9d8885468a8e4f7548073824682eccb20cd6540693ab39dea07')
+    expect(c.key).toBe('a9924e38696fcdd4f57d183f1485efb29a20a9065e4ba051f68bdd493b43db15')
   })
 
   it('refuses what is not a COSE_Sign1', () => {
