@@ -47,7 +47,7 @@ const en = {
   'note.cancelled': 'Cancelled',
   'specimen': 'Specimen',
 
-  'hero.title': 'Spending mandates your agents cannot break.',
+  'hero.title': 'Spending mandates your agents cannot *break*.',
   'hero.lede':
     'Huar is a business account on Cardano. Give an employee or an AI agent a weekly limit, the payees it may pay, and an amount above which you co-sign. The ledger refuses every payment outside those rules, and you can close the account at any moment.',
   'hero.connect': 'Connect {name}',
@@ -423,7 +423,7 @@ const es: Record<Key, string> = {
   'note.cancelled': 'Anulada',
   'specimen': 'Muestra',
 
-  'hero.title': 'Mandatos de gasto que tus agentes no pueden romper.',
+  'hero.title': 'Mandatos de gasto que tus agentes no pueden *romper*.',
   'hero.lede':
     'Huar es una cuenta empresarial en Cardano. Dale a un empleado o a un agente de IA un límite semanal, los destinatarios a los que puede pagar y un monto a partir del cual firmas tú. La red rechaza todo pago fuera de esas reglas, y puedes cerrar la cuenta en cualquier momento.',
   'hero.connect': 'Conectar {name}',

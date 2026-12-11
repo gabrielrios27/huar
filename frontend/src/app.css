@@ -2031,3 +2031,18 @@ button.account-chip:focus-visible {
   width: 14px;
   height: 14px;
 }
+
+/* A word underlined by particles (ParticleUnderline). */
+.pu {
+  position: relative;
+  display: inline-block;
+}
+.pu-line {
+  position: absolute;
+  left: -0.04em;
+  top: 0;
+  width: calc(100% + 0.08em);
+  height: calc(100% + 0.22em);
+  pointer-events: none;
+  color: var(--act);
+}

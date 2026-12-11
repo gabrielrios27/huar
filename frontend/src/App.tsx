@@ -59,6 +59,7 @@ import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
 import { WeekChart } from './ui/WeekChart'
+import { ParticleUnderline } from './ui/ParticleUnderline'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
 import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
@@ -929,14 +930,16 @@ function Specimen({
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA">
+            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA" intro>
               <span className="big">12.00</span>
               <span className="of">{t('open.weekShort', { cap: '20.00' })}</span>
             </Rosette>
           </div>
           <div className="note-copy">
             <h1 id="hero-title" className="wide hero">
-              {t('hero.title')}
+              {t('hero.title')
+                .split(/\*([^*]+)\*/)
+                .map((part, i) => (i % 2 ? <ParticleUnderline key={i}>{part}</ParticleUnderline> : part))}
             </h1>
             <p className="lede">{t('hero.lede')}</p>
             <div className="connect">
