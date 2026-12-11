@@ -75,7 +75,7 @@ export function mergePayments(have: Payment[], fromChain: Omit<Payment, 'id' | '
   const fresh = fromChain.filter((p) => !known.has(p.txHash)).sort((x, y) => x.at - y.at)
   if (fresh.length === 0) return null
   let n = have.length
-  const added = fresh.map((p) => ({ ...p, id: newId(), serial: `${serialBase}·${(++n).toString().padStart(4, '0')}` }))
+  const added = fresh.map((p) => ({ ...p, fromChain: true, id: newId(), serial: `${serialBase}·${(++n).toString().padStart(4, '0')}` }))
   return [...have, ...added].sort((x, y) => x.at - y.at)
 }
 

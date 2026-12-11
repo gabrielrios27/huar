@@ -1664,3 +1664,185 @@ button.linkish {
 .freeze.is-frozen .freeze-state b {
   color: var(--refuse);
 }
+
+/* ============================================================
+   Connect my agent: a sheet of steps over the page
+   ============================================================ */
+.connect {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: oklch(97.4% 0.009 165);
+  color: var(--ink);
+  box-shadow: 0 30px 60px -30px oklch(30% 0.06 176 / 0.55);
+}
+
+.connect::backdrop {
+  background: oklch(31% 0.058 176 / 0.35);
+  backdrop-filter: blur(2px);
+}
+
+.connect[open] {
+  animation: print-in 380ms var(--ease) both;
+}
+
+.connect-body {
+  display: grid;
+  gap: 0.9rem;
+  padding: clamp(1.1rem, 3vw, 1.8rem);
+}
+
+.connect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.connect-head h2 {
+  font-size: 1.35rem;
+}
+
+.connect-steps {
+  display: grid;
+  gap: 1.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.connect-steps > li {
+  position: relative;
+  display: grid;
+  gap: 0.45rem;
+  padding-left: 2.4rem;
+  counter-increment: step;
+}
+
+.connect-steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: -0.1rem;
+  display: grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.connect-steps h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.connect-steps .field {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.connect-steps input {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font-size: 0.875rem;
+}
+
+.connect-steps input:focus {
+  outline: none;
+  border-color: var(--act);
+  box-shadow: 0 0 0 3px var(--act-tint);
+}
+
+.connect .code {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: oklch(95% 0.012 165);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.code-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+
+.code-row .code {
+  flex: 1;
+  min-width: 0;
+}
+
+.connect-try {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connect-try li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.connect-try q {
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+.connect-seen {
+  margin: 0.2rem 0 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px dashed var(--hair-2);
+  border-radius: var(--r);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.connect-seen.is-seen {
+  border-style: solid;
+  border-color: var(--act);
+  background: var(--act-tint);
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connect[open] {
+    animation: none;
+  }
+}
+
+.connect {
+  overflow-x: hidden;
+}
+
+.connect-body,
+.connect-steps,
+.connect-steps > li {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.connect-steps > li > .btn,
+.connect-steps > li > .seg {
+  justify-self: start;
+}
+
+.connect .code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

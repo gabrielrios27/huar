@@ -45,6 +45,7 @@ import { stoppersOf } from './chain/rules'
 import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
 import { task } from './chain/activity'
+import { ConnectAgent } from './ui/ConnectAgent'
 import { ActivityDock } from './ui/ActivityDock'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
@@ -1410,6 +1411,12 @@ function Open({
                   <strong>{t('export.title')}</strong> {t('export.d')}
                 </p>
                 <div className="for-agent-actions">
+                  <ConnectAgent
+                    serial={serial}
+                    words={record.agentWords}
+                    payments={record.payments}
+                    onDownload={() => download(`huar-${serial}.json`, agentAccountFile(record, { ...scripts, agentAddress }, serial))}
+                  />
                   <button
                     type="button"
                     className="btn ghost small"
