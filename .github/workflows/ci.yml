@@ -30,9 +30,15 @@ jobs:
       - uses: extractions/setup-just@v2
 
       - name: Install Aiken (version pinned in on-chain/aiken.toml)
+        # aikup asks the GitHub API for the release; unauthenticated, the shared
+        # runner IPs hit the rate limit now and then.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm install -g @aiken-lang/aikup
-          aikup install v1.1.24
+          for i in 1 2 3; do aikup install v1.1.24 && break; sleep 20; done
+          test -x "$HOME/.aiken/bin/aiken"
           echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
 
       - name: Install Yaci DevKit
