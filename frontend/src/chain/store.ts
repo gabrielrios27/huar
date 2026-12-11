@@ -65,6 +65,8 @@ export type AccountRecord = {
   sent?: { step: 'launch' | 'mint' | 'deposit'; hash: string; seed?: Ref }
   /** Mandates the owner signed for this account (spec §5.2). */
   mandates?: SignedMandate[]
+  /** Approval requests the owner declined in this browser (request tx hashes). */
+  declinedRequests?: string[]
   status: 'draft' | 'creating' | 'open' | 'closed'
   period: number
   accSpend: string
