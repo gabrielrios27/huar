@@ -1611,3 +1611,9 @@ button.linkish {
   padding: 0;
   font: inherit;
 }
+
+.ledger-note {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}

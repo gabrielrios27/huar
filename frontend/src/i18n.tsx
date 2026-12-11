@@ -177,6 +177,7 @@ const en = {
   'why.interrupted': 'The page was closed before this payment was confirmed; it never reached the chain.',
 
   'ledger.title': 'Ledger',
+  'ledger.closedNote': 'Of the closed account {serial}. Download it as CSV if you need it: a new account starts with an empty ledger.',
   'ledger.csv': 'CSV',
   'ledger.csv.label': 'Download the ledger as CSV',
   'ledger.entries': '{n} entries',
@@ -473,6 +474,7 @@ const es: Record<Key, string> = {
   'why.interrupted': 'La página se cerró antes de confirmar este pago; nunca llegó a la cadena.',
 
   'ledger.title': 'Libro',
+  'ledger.closedNote': 'De la cuenta cerrada {serial}. Bájalo en CSV si lo necesitas: una cuenta nueva empieza con su libro vacío.',
   'ledger.csv': 'CSV',
   'ledger.csv.label': 'Descargar el libro en CSV',
   'ledger.entries': '{n} movimientos',

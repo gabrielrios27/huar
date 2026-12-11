@@ -1653,6 +1653,8 @@ function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: s
 // ============================================================
 
 function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: () => void }) {
+  // The closed account's number, as its payments carry it (HU-XXXX-XXXX·0001).
+  const closedSerial = record.payments[0]?.serial.split('·')[0]
   const { t } = useI18n()
   return (
     <>
@@ -1690,7 +1692,12 @@ function Closed({ record, onStartOver }: { record: AccountRecord; onStartOver: (
           {t('note.cancelled')}
         </span>
       </section>
-      <Ledger payments={record.payments} cap={BigInt(record.capLovelace)} exportName="huar-ledger" />
+      <Ledger
+        payments={record.payments}
+        cap={BigInt(record.capLovelace)}
+        exportName={closedSerial ? `huar-${closedSerial}-ledger` : 'huar-ledger'}
+        note={record.payments.length > 0 ? t('ledger.closedNote', { serial: closedSerial ?? '' }) : undefined}
+      />
     </>
   )
 }
