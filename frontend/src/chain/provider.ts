@@ -1,5 +1,7 @@
 import { BlockfrostProvider, KoiosProvider, type UTxO } from '@meshsdk/core'
 
+import { KOIOS_BASE } from './koios'
+
 export const NETWORK = 'preprod' as const
 export const NETWORK_ID = 0 as const
 export const EXPLORER = 'https://preprod.cexplorer.io'
@@ -12,8 +14,7 @@ export type ChainProvider = KoiosProvider | BlockfrostProvider
 export const providerName = blockfrostKey ? 'Blockfrost' : 'Koios'
 
 function koios(): KoiosProvider {
-  // Same-origin proxy to https://preprod.koios.rest (see vite.config.ts).
-  const p = new KoiosProvider(`${location.origin}/koios/api/v1` as unknown as typeof NETWORK, koiosToken) // the (baseUrl, token) form
+  const p = new KoiosProvider(KOIOS_BASE as unknown as typeof NETWORK, koiosToken) // the (baseUrl, token) form
   if (!koiosToken) {
     const headers = (p as unknown as { _axiosInstance: { defaults: { headers: Record<string, unknown> } } })._axiosInstance.defaults.headers
     delete headers.Authorization
