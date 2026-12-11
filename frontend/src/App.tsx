@@ -36,7 +36,9 @@ import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
+import { stoppersOf } from './chain/rules'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
+import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
 import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
@@ -55,6 +57,17 @@ type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
 const STEPS: Step[] = ['launch', 'mint', 'deposit']
 
 const SUPPLIER_KEY = 'huar:v1:supplier'
+// The demo attacker: a throwaway key made in this browser, whose words nobody
+// keeps. The attack demo only sends when the rules will refuse it.
+const ATTACKER_KEY = 'huar:v1:attacker'
+
+function attackerWords(): string[] {
+  const raw = localStorage.getItem(ATTACKER_KEY)
+  if (raw) return JSON.parse(raw) as string[]
+  const w = newAgentWords()
+  localStorage.setItem(ATTACKER_KEY, JSON.stringify(w))
+  return w
+}
 
 /** A Preprod address the chain can pay (decodes, has a payment credential). */
 function isPreprodAddress(a: string): boolean {
@@ -164,6 +177,7 @@ export default function App() {
   const [agentKey, setAgentKey] = useState<string>('')
   const [capState, setCapState] = useState<CapState | null>(null)
   const [supplier, setSupplier] = useState<string>('')
+  const [attacker, setAttacker] = useState<string>('')
   const [rulesDrift, setRulesDrift] = useState(false)
   const [stranded, setStranded] = useState(0n)
   // This page is sending a payment right now (a pending one from before is not).
@@ -207,6 +221,9 @@ export default function App() {
   useEffect(() => {
     agentOf(supplierWords())
       .then((a) => setSupplier(a.address))
+      .catch(() => undefined)
+    agentOf(attackerWords())
+      .then((a) => setAttacker(a.address))
       .catch(() => undefined)
   }, [])
 
@@ -635,6 +652,7 @@ export default function App() {
             ownerLovelace={ownerLovelace}
             onClose={close}
             onAgentKey={restoreAgentKey}
+            attacker={attacker}
             accountRef={accountRef}
             onSignMandate={signMandateNow}
             onForgetMandate={forgetMandate}
@@ -984,6 +1002,7 @@ function Open({
   ownerLovelace,
   onClose,
   onAgentKey,
+  attacker,
   accountRef,
   onSignMandate,
   onForgetMandate,
@@ -1006,6 +1025,7 @@ function Open({
   ownerLovelace: bigint | null
   onClose: () => Promise<void>
   onAgentKey: (words: string[]) => Promise<boolean>
+  attacker: string
   accountRef: Ref | null
   onSignMandate: (terms: MandateTerms) => Promise<boolean>
   onForgetMandate: (signedAt: number) => void
@@ -1050,6 +1070,12 @@ function Open({
   const tooSmall = !!amountL && amountL < ADA
   // Below this the agent cannot pay a payment's fee and collateral.
   const noFuel = agentLovelace !== null && agentLovelace < 4n * ADA
+  // The attack demo: everything but the 2 ADA the account output keeps, to the
+  // attacker. Which rules stop it, as the chain will judge it.
+  const attackAmount = accountLovelace !== null && accountLovelace > 3n * ADA ? accountLovelace - 2n * ADA : null
+  const attackStoppers: Stopper[] = attackAmount
+    ? stoppersOf({ payee: attacker, lovelace: attackAmount, approved: approvedList, spent, cap, cosignAt })
+    : []
   const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !hasKey
     ? 'nokey'
     : noFuel
@@ -1479,6 +1505,13 @@ function Open({
             )}
             {lowFuel && !ownerCanSend(5n * ADA) && <span className="hint warn">{t('open.walletShort', { x: fmtAda(ownerLovelace ?? 0n) })}</span>}
           </div>
+          <AttackDemo
+            attacker={attacker}
+            amount={attackAmount}
+            stoppers={attackStoppers}
+            canSend={hasKey && !accountBusy && !noFuel}
+            onAttack={() => attackAmount && onPay(attacker, 'console.attacker', attackAmount, false, '')}
+          />
         </div>
       </section>
 

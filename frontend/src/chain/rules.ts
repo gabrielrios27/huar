@@ -38,3 +38,22 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   return { rule: 'ledger', reason: shortError(msg) }
 }
+
+/**
+ * The rules that will refuse a payment of `lovelace` to `payee`, as the chain
+ * judges it. Empty means it would go through: the attack demo then sends nothing.
+ */
+export function stoppersOf(p: {
+  payee: string
+  lovelace: bigint
+  approved: { address: string }[]
+  spent: bigint
+  cap: bigint
+  cosignAt: bigint | null
+}): ('payee' | 'cap' | 'cosign')[] {
+  return [
+    ...(p.approved.length > 0 && !p.approved.some((a) => a.address === p.payee) ? (['payee'] as const) : []),
+    ...(p.spent + p.lovelace > p.cap ? (['cap'] as const) : []),
+    ...(p.cosignAt !== null && p.lovelace > p.cosignAt ? (['cosign'] as const) : []),
+  ]
+}

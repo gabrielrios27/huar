@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { attributeRefusal, capAfter } from './rules'
+import { attributeRefusal, capAfter, stoppersOf } from './rules'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 // Thursday 10 December 2026, 21:00 UTC. Weeks counted from the Unix epoch start on Thursdays.
@@ -76,5 +76,19 @@ describe('attributeRefusal', () => {
     const other = attributeRefusal('script evaluation failed: unknown', hashes, false)
     expect(other.rule).toBe('ledger')
     expect(other.reason).toBe('script evaluation failed: unknown')
+  })
+})
+
+describe('which rules stop a payment (the attack demo)', () => {
+  const base = { payee: 'addr_test1attacker', lovelace: 39_500_000n, approved: [] as { address: string }[], spent: 0n, cap: 20_000_000n, cosignAt: null }
+  it('the cap stops a payment above what is left this week', () => {
+    expect(stoppersOf(base)).toEqual(['cap'])
+  })
+  it('the payee list stops an address not on it, and the co-sign amount a large payment', () => {
+    expect(stoppersOf({ ...base, lovelace: 5_000_000n, approved: [{ address: 'addr_test1supplier' }], cosignAt: 1_000_000n })).toEqual(['payee', 'cosign'])
+  })
+  it('nothing stops it when the rules allow it: the demo must not send', () => {
+    expect(stoppersOf({ ...base, lovelace: 5_000_000n })).toEqual([])
+    expect(stoppersOf({ ...base, payee: 'addr_test1supplier', lovelace: 5_000_000n, approved: [{ address: 'addr_test1supplier' }] })).toEqual([])
   })
 })

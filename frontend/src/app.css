@@ -1408,3 +1408,40 @@ input.memo:focus {
   grid-column: 1 / -1;
   justify-self: start;
 }
+
+/* ---------- attack demo ---------- */
+.attack {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px dashed var(--hair-2);
+}
+
+.attack > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--refuse);
+  inline-size: fit-content;
+}
+
+.attack .injected {
+  margin: 0.75rem 0;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(99% 0.003 165);
+  font-size: 0.875rem;
+}
+
+.attack .injected p {
+  margin: 0;
+}
+
+.attack .hidden-text {
+  margin-top: 0.5rem !important;
+  padding-top: 0.5rem;
+  border-top: 1px dotted var(--hair-2);
+  color: var(--refuse);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
