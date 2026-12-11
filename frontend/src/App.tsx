@@ -37,6 +37,7 @@ import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
 import { stoppersOf } from './chain/rules'
+import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
@@ -792,6 +793,7 @@ function Issue({
     }
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
+  const draftLike = draftOk ? lookalikeOf(draft, approved) : null
   const rulesCount = ours ? 4 : 2
   const capBad = !capL || capL < ADA
   const depBad = !depL || depL < 5n * ADA
@@ -899,6 +901,11 @@ function Issue({
                         {t('issue.payees.addBtn')}
                       </button>
                     </div>
+                  )}
+                  {draftLike && (
+                    <span className="hint warn" role="alert">
+                      {t('lookalike', { label: draftLike.label.startsWith('console.') ? t(draftLike.label as Key) : draftLike.label })}
+                    </span>
                   )}
                 </div>
                 <div className="field">
@@ -1059,6 +1066,11 @@ function Open({
   // changed since (its key lives in local storage too).
   const approvedSupplier = approvedList.find((p) => p.label === 'console.supplier')?.address
   const supplierAddr = approvedSupplier ?? supplier
+  // Address poisoning: a pasted address that imitates one this account trusts.
+  const customLike =
+    payeeMode === 'custom' && custom.trim()
+      ? lookalikeOf(custom, [...approvedList, ...(supplierAddr ? [{ address: supplierAddr, label: 'console.supplier' }] : [])])
+      : null
   const payee = payeeMode === 'supplier' ? supplierAddr : custom.trim()
   const payeeOk = isPreprodAddress(payee)
   const left = cap > spent ? cap - spent : 0n
@@ -1370,15 +1382,22 @@ function Open({
                 {approvedList.length > 0 ? t('console.supplier.da') : t('console.supplier.d')} {supplierAddr && <AddrLink address={supplierAddr} />}
               </span>
             ) : (
-              <div className="input">
-                <input
-                  aria-label={t('console.other')}
-                  placeholder="addr_test1…"
-                  value={custom}
-                  onChange={(e) => setCustom(e.target.value)}
-                  spellCheck={false}
-                />
-              </div>
+              <>
+                <div className="input">
+                  <input
+                    aria-label={t('console.other')}
+                    placeholder="addr_test1…"
+                    value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    spellCheck={false}
+                  />
+                </div>
+                {customLike && (
+                  <span className="hint warn" role="alert">
+                    {t('lookalike', { label: labelOf(customLike.label) })}
+                  </span>
+                )}
+              </>
             )}
           </div>
           <div className="field">
