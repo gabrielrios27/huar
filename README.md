@@ -24,11 +24,13 @@ The rest of this README is the generated project guide.
 huar/
 ├── Justfile                    # Task orchestration
 ├── AGENTS.md                   # Guidance for AI coding agents (CLAUDE.md imports it)
-├── on-chain/                   # Aiken
-├── off-chain/                  # MeshJS (TypeScript)
-├── devnet/                     # Yaci DevKit (TypeScript)
-├── blueprint/                  # CIP-57 Plutus blueprint (drop or build plutus.json here)
+├── on-chain/                   # Aiken: the gift card example and Huar's two spender scripts
+├── off-chain/                  # MeshJS (TypeScript): transaction builders, unit and devnet end-to-end tests
+├── frontend/                   # The Huar dApp (React + Vite + MeshJS), added by us
+├── devnet/                     # Yaci DevKit: a throwaway local chain for the end-to-end tests
+├── blueprint/                  # CIP-57 Plutus blueprint, written by the on-chain build
 ├── spec/                       # Protocol specification (plain Markdown)
+├── .github/workflows/ci.yml    # CI: build, unit tests and the devnet end-to-end on every push
 └── README.md
 ```
 
@@ -38,6 +40,7 @@ huar/
 just build    # Build all components (on-chain first, so the blueprint exists)
 just test     # Build the blueprint, then run every component's tests in order
 just clean    # Remove build artifacts
+just frontend # The Huar dApp on http://localhost:5173, against Preprod
 ```
 
 ## Frontend: the Huar dApp
