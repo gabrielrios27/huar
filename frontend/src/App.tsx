@@ -718,7 +718,9 @@ function Issue({
                         disabled={!draftOk || creating}
                         onClick={() => {
                           const address = draft.trim()
-                          if (!approved.some((p) => p.address === address)) setExtra((x) => [...x, { address, label: t('issue.payees.yours', { n: x.length + 1 }) }])
+                          // Numbered after the highest so far: removing one never repeats a name.
+                          const n = Math.max(0, ...extra.map((e) => Number(/\d+$/.exec(e.label)?.[0] ?? 0))) + 1
+                          if (!approved.some((p) => p.address === address)) setExtra((x) => [...x, { address, label: t('issue.payees.yours', { n }) }])
                           setDraft('')
                         }}
                       >
@@ -731,6 +733,7 @@ function Issue({
                   <label htmlFor="cos">{t('issue.cosign')}</label>
                   <AdaInput id="cos" value={cos} onChange={setCos} disabled={creating || started} invalid={cosL === null} />
                   <span className="hint">{t('issue.cosign.d')}</span>
+                  {cosL !== null && capL !== null && cosL >= capL && <span className="hint warn">{t('issue.cosign.overCap')}</span>}
                 </div>
               </div>
             )}

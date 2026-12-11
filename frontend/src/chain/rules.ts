@@ -5,8 +5,10 @@ import type { RefusalRule } from './store'
 
 /** What the cap rule will hold after paying `lovelace` now, from a cap state. */
 export function capAfter(state: { period: number; accSpend: bigint }, periodMs: number, lovelace: bigint, now = Date.now()) {
-  // The validity range starts a minute back, so a slightly slow clock still lands in it.
-  const from = now - 60_000
+  // The validity range starts a minute back, so a slightly slow clock still lands
+  // in it, but never before the current period: in the first minute of a week it
+  // would otherwise belong to the week that just ended, and close in the past.
+  const from = Math.max(now - 60_000, Math.floor(now / periodMs) * periodMs)
   // The cap rule keys a period by its end, and the range must close inside it.
   const period = (Math.floor(from / periodMs) + 1) * periodMs
   const spentBefore = state.period === period ? state.accSpend : 0n

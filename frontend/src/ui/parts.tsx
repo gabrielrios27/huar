@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 
 import { addressUrl, txUrl } from '../chain/provider'
 import { useI18n } from '../i18n'
+import { cleanAda } from './amount'
 import { rosette } from './guilloche'
 import { IconCheck, IconCopy, IconExternal } from './icons'
 
@@ -36,9 +37,13 @@ export function Copy({ text, label }: { text: string; label: string }) {
       type="button"
       className="copy"
       onClick={async () => {
-        await navigator.clipboard.writeText(text)
-        setDone(true)
-        setTimeout(() => setDone(false), 1400)
+        try {
+          await navigator.clipboard.writeText(text)
+          setDone(true)
+          setTimeout(() => setDone(false), 1400)
+        } catch {
+          // no clipboard (permission denied, insecure context): nothing to confirm
+        }
       }}
       aria-label={label}
       title={label}
@@ -101,15 +106,11 @@ export function AdaInput({
         disabled={disabled}
         aria-invalid={invalid || undefined}
         aria-label={label}
-        onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ''))}
+        onChange={(e) => onChange(cleanAda(e.target.value))}
       />
       <span className="unit">ADA</span>
     </div>
   )
 }
 
-export const toLovelace = (ada: string): bigint | null => {
-  if (!/^\d+(\.\d{0,6})?$/.test(ada.trim())) return null
-  const [w, f = ''] = ada.trim().split('.')
-  return BigInt(w) * 1_000_000n + BigInt((f + '000000').slice(0, 6))
-}
+export { cleanAda, toLovelace } from './amount'
