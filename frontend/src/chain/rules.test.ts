@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+
+import { attributeRefusal, capAfter } from './rules'
+
+const WEEK = 7 * 24 * 60 * 60 * 1000
+// Thursday 10 December 2026, 21:00 UTC. Weeks counted from the Unix epoch start on Thursdays.
+const now = Date.UTC(2026, 11, 10, 21, 0)
+const weekEnd = Date.UTC(2026, 11, 17, 0, 0)
+
+describe('capAfter', () => {
+  it('keys the week by its end, a Thursday at 00:00 UTC', () => {
+    expect(capAfter({ period: 0, accSpend: 0n }, WEEK, 5_000_000n, now).period).toBe(weekEnd)
+  })
+
+  it('adds to what was spent this week', () => {
+    const w = capAfter({ period: weekEnd, accSpend: 5_000_000n }, WEEK, 12_000_000n, now)
+    expect(w.spentBefore).toBe(5_000_000n)
+    expect(w.accSpend).toBe(17_000_000n)
+  })
+
+  it('starts over when the state is from an earlier week', () => {
+    const w = capAfter({ period: weekEnd - WEEK, accSpend: 19_000_000n }, WEEK, 2_000_000n, now)
+    expect(w.spentBefore).toBe(0n)
+    expect(w.accSpend).toBe(2_000_000n)
+  })
+
+  it('keeps the validity range inside the week', () => {
+    const late = weekEnd - 3 * 60_000
+    const w = capAfter({ period: 0, accSpend: 0n }, WEEK, 1n, late)
+    expect(w.from).toBeLessThan(late)
+    expect(w.until).toBe(weekEnd)
+    const early = capAfter({ period: 0, accSpend: 0n }, WEEK, 1n, now)
+    expect(early.until - early.from).toBe(10 * 60_000)
+  })
+})
+
+describe('attributeRefusal', () => {
+  const hashes = {
+    capHash: 'ecab3c1e322b360f508acc16824b5a25933fabe04d87fc5631e203f7',
+    feeHash: '4b62c01fe68af2e8f69d1ac584a8cb8f2af943c49c0eb8997e5960fb',
+    payeeHash: 'd59bc1780888a440b8e3bb8199adb7afeff6a20bfaaf1ceb719e108a',
+    cosignHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4',
+  }
+  const failed = (hash: string) =>
+    `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated\nscript: ${hash}\nspent budget: { mem: 382811, steps: 132257130 }`
+
+  it('names the rule whose script failed (messages as seen on Preprod)', () => {
+    expect(attributeRefusal(failed(hashes.capHash), hashes, true).rule).toBe('cap')
+    expect(attributeRefusal(failed(hashes.feeHash), hashes, false).rule).toBe('fee')
+    expect(attributeRefusal(failed(hashes.payeeHash), hashes, false).rule).toBe('payee')
+    expect(attributeRefusal(failed(hashes.cosignHash), hashes, false).rule).toBe('cosign')
+  })
+
+  it('does not call an agent short of fee ADA a refusal by a rule', () => {
+    const msg =
+      '771497 lovelace are missing: the transaction takes 8570925, the fee of 2601175 and change of at least 969750 included, and 7799428 are available; the fee is an upper bound, taken before the scripts were evaluated'
+    expect(attributeRefusal(msg, hashes, true).rule).toBe('fuel')
+  })
+
+  it('ignores rules the account does not have', () => {
+    const old = { capHash: hashes.capHash, feeHash: hashes.feeHash, payeeHash: null, cosignHash: null }
+    expect(attributeRefusal(failed(hashes.payeeHash), old, false).rule).toBe('ledger')
+  })
+
+  it('falls back to the cap only when the payment is over it', () => {
+    expect(attributeRefusal('script evaluation failed: unknown', hashes, true).rule).toBe('cap')
+    const other = attributeRefusal('script evaluation failed: unknown', hashes, false)
+    expect(other.rule).toBe('ledger')
+    expect(other.reason).toBe('script evaluation failed: unknown')
+  })
+})
