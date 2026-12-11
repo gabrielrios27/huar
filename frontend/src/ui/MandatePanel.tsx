@@ -180,7 +180,7 @@ export function MandatePanel({
           <p>
             <b>✓ {t('mandate.done')}</b> {t('mandate.done.d')}
           </p>
-          <button type="button" className="linkbtn" onClick={() => setSigned(false)}>
+          <button type="button" className="linkish linkbtn" onClick={() => setSigned(false)}>
             {t('mandate.another')}
           </button>
         </div>

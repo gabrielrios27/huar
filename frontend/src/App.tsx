@@ -1641,7 +1641,7 @@ function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: s
           <p className="muted">{t('result.notsent.d', { why: last.reason === 'INTERRUPTED' ? t('why.interrupted') : (last.reason ?? '') })}</p>
         </>
       )}
-      <button type="button" className="linkbtn" onClick={see}>
+      <button type="button" className="linkish linkbtn" onClick={see}>
         {t('result.see')} →
       </button>
     </div>
