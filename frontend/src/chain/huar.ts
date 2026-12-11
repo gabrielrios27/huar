@@ -241,8 +241,50 @@ export async function createAccount(
   r = { ...r, status: 'creating' }
   save(r)
 
+  // A step sent by a tab that closed before it confirmed: wait for it, do not resend.
+  const landed = async (step: 'launch' | 'mint' | 'deposit'): Promise<UTxO[] | null> => {
+    if (r.sent?.step !== step) return null
+    progress(step, 'confirm', r.sent.hash)
+    try {
+      return await waitForTx(r.sent.hash, 180_000)
+    } catch {
+      // never landed (dropped by the node): forget it and send the step again
+      r = { ...r, sent: undefined }
+      save(r)
+      return null
+    }
+  }
+  const sent = (step: 'launch' | 'mint' | 'deposit', seed?: Ref) => (hash: string) => {
+    r = { ...r, sent: { step, hash, ...(seed ? { seed } : {}) } }
+    save(r)
+    progress(step, 'confirm', hash)
+  }
+
   // 1. The rulebook (settings): the agent is the only operator. The same
   //    transaction gives the agent the ADA it needs for its own fees.
+  if (!r.steps.launch) {
+    const earlier = await landed('launch')
+    if (earlier && r.sent?.seed) {
+      const seedRef = r.sent.seed
+      const settingsAddress = settingsScriptAddress(
+        settingsScript({
+          seedUtxo: seedRef,
+          proposeAuth: { kind: 'key', hash: r.ownerKeyHash },
+          applyAuth: { kind: 'key', hash: r.ownerKeyHash },
+          applyDelay: 0,
+          settingsTokenName: SETTINGS_TOKEN_NAME,
+        }),
+        NETWORK_ID,
+      )
+      const settingsUtxo = earlier.find((u) => u.output.address === settingsAddress)
+      const change = earlier.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
+      if (settingsUtxo) {
+        r = { ...r, settingsSeed: seedRef, settingsRef: refOf(settingsUtxo), accountSeed: change ? refOf(change) : undefined, steps: { ...r.steps, launch: r.sent!.hash }, sent: undefined }
+        save(r)
+        progress('launch', 'done', r.steps.launch)
+      }
+    }
+  }
   if (!r.steps.launch) {
     progress('launch', 'sign')
     const seed = pickSeed(await owner.mesh.getUtxos())
@@ -263,7 +305,7 @@ export async function createAccount(
       ...launchParts({ script: settings, seedUtxo: seed, datum, applyAuth: { kind: 'key', hash: r.ownerKeyHash } }),
       output({ address: agent.address, value: { lovelace: AGENT_FUEL }, label: 'agent-fuel' }),
     ]
-    const res = await run(parts, owner.api, (h) => progress('launch', 'confirm', h))
+    const res = await run(parts, owner.api, sent('launch', refOf(seed)))
     const settingsUtxo = res.utxos.find((u) => u.output.address === settingsAddress)
     const change = res.utxos.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
     if (!settingsUtxo) throw new Error('The rulebook output was not found on chain.')
@@ -273,6 +315,7 @@ export async function createAccount(
       settingsRef: refOf(settingsUtxo),
       accountSeed: change ? refOf(change) : undefined,
       steps: { ...r.steps, launch: res.hash },
+      sent: undefined,
     }
     save(r)
     progress('launch', 'done', res.hash)
@@ -280,6 +323,11 @@ export async function createAccount(
   }
 
   // 2. The account itself, with its rules registered.
+  if (!r.steps.mint && (await landed('mint'))) {
+    r = { ...r, steps: { ...r.steps, mint: r.sent!.hash }, sent: undefined }
+    save(r)
+    progress('mint', 'done', r.steps.mint)
+  }
   if (!r.steps.mint) {
     progress('mint', 'sign')
     let seedUtxo: UTxO | undefined
@@ -288,6 +336,7 @@ export async function createAccount(
     }
     if (!seedUtxo) seedUtxo = pickSeed(await provider.fetchAddressUTxOs(owner.address), r.settingsSeed)
     r = { ...r, accountSeed: refOf(seedUtxo) }
+    save(r) // the account's address depends on this seed: keep it before sending
     const s = deriveScripts(r, agent.keyHash)
     const parts = withAccountLovelace(
       walletMintParts({
@@ -301,14 +350,19 @@ export async function createAccount(
       }),
       ACCOUNT_MIN_LOVELACE,
     )
-    const res = await run(parts, owner.api, (h) => progress('mint', 'confirm', h))
-    r = { ...r, steps: { ...r.steps, mint: res.hash } }
+    const res = await run(parts, owner.api, sent('mint'))
+    r = { ...r, steps: { ...r.steps, mint: res.hash }, sent: undefined }
     save(r)
     progress('mint', 'done', res.hash)
     await waitForWallet(owner, res.hash)
   }
 
   // 3. The first deposit.
+  if (!r.steps.deposit && (await landed('deposit'))) {
+    r = { ...r, status: 'open', steps: { ...r.steps, deposit: r.sent!.hash }, sent: undefined }
+    save(r)
+    progress('deposit', 'done', r.steps.deposit)
+  }
   if (!r.steps.deposit) {
     progress('deposit', 'sign')
     const s = deriveScripts(r, agent.keyHash)
@@ -320,8 +374,8 @@ export async function createAccount(
       datum: s.datumWith(0, 0),
       deposit: [{ unit: 'lovelace', quantity: r.depositLovelace }],
     })
-    const res = await run(parts, owner.api, (h) => progress('deposit', 'confirm', h))
-    r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash } }
+    const res = await run(parts, owner.api, sent('deposit'))
+    r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash }, sent: undefined }
     save(r)
     progress('deposit', 'done', res.hash)
   }

@@ -42,6 +42,12 @@ export type AccountRecord = {
   settingsRef?: Ref
   accountSeed?: Ref
   steps: { launch?: string; mint?: string; deposit?: string; close?: string }
+  /**
+   * A step's transaction, saved the moment it is sent. If the tab closes before
+   * it confirms, resuming waits for this one instead of sending a second (a
+   * second mint would issue a second account and orphan the first).
+   */
+  sent?: { step: 'launch' | 'mint' | 'deposit'; hash: string; seed?: Ref }
   status: 'draft' | 'creating' | 'open' | 'closed'
   period: number
   accSpend: string
