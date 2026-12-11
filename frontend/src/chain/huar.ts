@@ -347,7 +347,7 @@ export async function wordsMatchAgent(r: AccountRecord, words: string[]): Promis
 
 // ---------- creating an account: three signatures ----------
 
-export type Progress = (step: 'launch' | 'shelf' | 'mint' | 'deposit', phase: 'sign' | 'confirm' | 'done', hash?: string) => void
+export type Progress = (step: 'launch' | 'shelf' | 'mint' | 'deposit', phase: 'sign' | 'queued' | 'confirm' | 'done', hash?: string) => void
 
 function pickSeed(utxos: UTxO[], avoid?: Ref): UTxO {
   const ok = utxos.filter((u) => !(avoid && u.input.txHash === avoid.txHash && u.input.outputIndex === avoid.outputIndex))
@@ -672,11 +672,18 @@ async function issueAsPlan(
   const order = plan.steps.map((x) => x.name as IssueStep)
   let asked = 0
   try {
-    await plan.sign({ signers: ownerSigner(owner, () => progress(order[asked++] ?? 'mint', 'sign')) })
+    await plan.sign({
+      signers: ownerSigner(owner, () => {
+        // The one signed just before waits its turn; this one is asked for now.
+        if (asked > 0) progress(order[asked - 1], 'queued')
+        progress(order[asked++] ?? 'mint', 'sign')
+      }),
+    })
   } catch (err) {
     // Nothing was sent: the next try builds a new plan.
     throw err
   }
+  if (asked > 0) progress(order[asked - 1], 'queued')
   // The signed transactions, kept before the first is sent.
   r = { ...r, planTxs: plan.steps.map((st) => ({ name: st.name as IssueStep, txHash: st.txHash, tx: st.signedTx ?? '' })) }
   save(r)

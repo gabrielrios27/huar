@@ -58,7 +58,7 @@ import { Rosette } from './ui/Rosette'
 import './app.css'
 
 type Step = 'launch' | 'shelf' | 'mint'
-type StepState = { phase: 'idle' | 'sign' | 'confirm' | 'done'; hash?: string }
+type StepState = { phase: 'idle' | 'sign' | 'queued' | 'confirm' | 'done'; hash?: string }
 
 const STEPS: Step[] = ['launch', 'shelf', 'mint']
 
@@ -385,7 +385,7 @@ export default function App() {
       setIssueError(friendly(e, t))
       setSteps((s) => {
         const next = { ...s }
-        for (const k of STEPS) if (next[k].phase === 'sign') next[k] = { phase: 'idle' }
+        for (const k of STEPS) if (next[k].phase === 'sign' || next[k].phase === 'queued') next[k] = { phase: 'idle' }
         return next
       })
     } finally {
@@ -1016,7 +1016,9 @@ function Issue({
                   <span className="ticket-state">
                     {st.phase === 'sign'
                       ? t('step.sign')
-                      : st.phase === 'confirm'
+                      : st.phase === 'queued'
+                        ? t('step.queued')
+                        : st.phase === 'confirm'
                         ? t('step.confirm')
                         : st.phase === 'done'
                           ? t('step.done')
