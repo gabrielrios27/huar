@@ -24,6 +24,7 @@ import {
   shortError,
   WEEK_MS,
 } from './chain/huar'
+import { agentAccountFile, download } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
@@ -958,6 +959,25 @@ function Open({
               <p className="hint addr">
                 {t('open.address')} <AddrLink address={scripts.accountAddress} />
               </p>
+            )}
+            {scripts && (
+              <div className="for-agent">
+                <p className="hint">
+                  <strong>{t('export.title')}</strong> {t('export.d')}
+                </p>
+                <div className="for-agent-actions">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => download(`huar-${serial}.json`, agentAccountFile(record, scripts, serial))}
+                  >
+                    {t('export.file')}
+                  </button>
+                  <span className="hint">
+                    {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
+                  </span>
+                </div>
+              </div>
             )}
           </div>
         </div>

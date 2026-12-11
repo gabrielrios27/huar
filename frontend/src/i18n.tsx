@@ -113,6 +113,11 @@ const en = {
   'open.closing': 'Closing…',
   'open.keep': 'Keep open',
   'open.address': 'Account address',
+  'export.title': 'Run the agent outside this browser.',
+  'export.d': 'The account file has every parameter of its rules and no key. The agent key is a throwaway Preprod key: paste it only into the agent’s own .env.',
+  'export.file': 'Export account file',
+  'export.key': 'Agent key',
+  'export.keyCopy': 'Copy the agent’s 24 words',
 
   'console.title': 'Agent console',
   'console.lede': 'Try what your agent would do. The rules decide on chain, not this app.',
@@ -282,6 +287,11 @@ const es: Record<Key, string> = {
   'open.closing': 'Cerrando…',
   'open.keep': 'Mantener abierta',
   'open.address': 'Dirección de la cuenta',
+  'export.title': 'Usa el agente fuera de este navegador.',
+  'export.d': 'El archivo de la cuenta tiene todos los parámetros de sus reglas y ninguna llave. La llave del agente es de prueba en Preprod: pégala solo en el .env del propio agente.',
+  'export.file': 'Exportar archivo de la cuenta',
+  'export.key': 'Llave del agente',
+  'export.keyCopy': 'Copiar las 24 palabras del agente',
 
   'console.title': 'Consola del agente',
   'console.lede': 'Prueba lo que haría tu agente. Las reglas deciden en la cadena, no esta app.',
