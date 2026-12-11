@@ -3,7 +3,7 @@
 // the on-chain build has not run, it is null and accounts are issued with the
 // library's rules only.
 
-import { applyScript, type Credential, credentialToData } from '@contracts-library/meshjs'
+import { addressToData, applyScript, type Credential, credentialToData } from '@contracts-library/meshjs'
 import { deserializeAddress, type PlutusScript } from '@meshsdk/core'
 
 type Blueprint = { validators: { title: string; compiledCode: string }[] }
@@ -32,12 +32,19 @@ export function paymentCredential(address: string): Credential {
   throw new Error('This address has no payment credential.')
 }
 
-export function payeeAllowListScript(p: Pin & { approved: Credential[] }): PlutusScript {
+/**
+ * `payee_allow_list` approves whole addresses (bech32), stake part included:
+ * the chain pays the payee only at exactly the address that was approved.
+ */
+export function payeeAllowListScript(p: Pin & { approved: string[] }): PlutusScript {
   if (p.approved.length === 0) throw new Error('Approve at least one payee.')
+  if (p.approved.some((a) => { const c = paymentCredential(a); return c.kind === p.wallet.kind && c.hash === p.wallet.hash })) {
+    throw new Error('An account cannot approve itself as a payee.')
+  }
   return applyScript(code('payee_allow_list.withdraw'), [
     credentialToData(p.wallet),
     p.walletTokenName,
-    p.approved.map(credentialToData),
+    p.approved.map(addressToData),
   ])
 }
 

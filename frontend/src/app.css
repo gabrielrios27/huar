@@ -1226,3 +1226,64 @@
   align-items: center;
   gap: 0.35rem;
 }
+
+/* ---------- restoring an account from its file ---------- */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.linkish {
+  color: var(--act);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.linkish:focus-within {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.restore {
+  margin-top: 0.75rem;
+}
+
+.agent-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.agent-words .hint {
+  flex-basis: 100%;
+}
+
+.agent-words input {
+  flex: 1;
+  min-width: 12rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font-size: 0.875rem;
+}
+
+.agent-words input:focus {
+  outline: none;
+  border-color: var(--act);
+  box-shadow: 0 0 0 3px var(--act-tint);
+}
+
+.agent-words input[aria-invalid] {
+  border-color: var(--refuse);
+}

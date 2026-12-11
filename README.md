@@ -59,6 +59,7 @@ What you can do in it:
 2. **Pay as the agent** from the agent console. The agent is a key generated in your browser and stored in its local storage: a throwaway Preprod key, never use it for real funds. The console tells you beforehand what the chain will do, and lets you send a payment that breaks a rule anyway, so you can watch the chain refuse it. Every attempt lands in the ledger, paid or refused, with the rule that decided it. A payment above your co-sign amount asks your wallet for a second signature.
 3. **Deposit** more at any time, and send the agent ADA for its fees when it runs low.
 4. **Close the account** at any moment: you get everything back, the rules are deregistered, and the agent returns its leftover fee ADA.
+5. **Export the account file** for an agent that runs outside the browser, or to keep: if this browser's storage is cleared, **restore** the account from that file to see it, deposit and close it. The agent key is not in the file; paste its words back to pay from the browser again.
 
 ### A live account on Preprod
 
@@ -85,7 +86,8 @@ What the ledger enforces, whatever the app or the agent does (the full list is i
 
 - Only the agent named in the rulebook can start a payment, and only the owner can change the rules or close the account.
 - In a week, at most the cap leaves the account; the fee of each payment is capped.
-- What leaves the account must reach approved payees, and the agent cannot move native tokens out of it, so a stolen agent key cannot pay itself.
+- What leaves the account must reach approved payees, at exactly the address approved (stake part included), and the agent cannot move native tokens out of it, so a stolen agent key cannot pay itself.
+- No value leaves a payment outside its outputs: no treasury donation, governance deposit or registration deposit whose refund could go elsewhere.
 - Above the co-sign amount, the owner's signature is required.
 - Closing returns every asset to the owner.
 
@@ -103,7 +105,7 @@ The `on-chain/` directory contains the smart contract logic written in Aiken.
 
 Besides the generated gift card example, it holds Huar's two spender scripts, written by us and specified in [`spec/huar.md`](spec/huar.md) §5:
 
-- `validators/payee_allow_list.ak`: whatever the account pays out must reach approved payees, and no native token leaves it. A stolen operator key cannot pay itself or take the account's tokens.
+- `validators/payee_allow_list.ak`: whatever the account pays out must reach approved payee addresses, no native token leaves it, and no value leaves outside the outputs. A stolen operator key cannot pay itself, take the account's tokens, or pay the payee under its own stake key.
 - `validators/cosign_above.ak`: a payment above a threshold also needs the owner's signature.
 
 Their logic lives in `lib/huar/mandate.ak`, and `lib/huar/mandate.test.ak` holds the unit and property-based tests: the stolen-key, token-theft, split-payment and two-account double-satisfaction attacks all fail. The off-chain side applies their parameters in `off-chain/src/mandate.ts`.

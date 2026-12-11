@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentAccountFile } from './export'
+import { agentAccountFile, recordFromFile } from './export'
 import type { AccountRecord } from './store'
 
 const record: AccountRecord = {
@@ -14,6 +14,7 @@ const record: AccountRecord = {
   cosignLovelace: '10000000',
   settingsSeed: { txHash: 'bb'.repeat(32), outputIndex: 0 },
   accountSeed: { txHash: 'cc'.repeat(32), outputIndex: 2 },
+  settingsRef: { txHash: 'ff'.repeat(32), outputIndex: 0 },
   steps: {},
   status: 'open',
   period: 0,
@@ -25,6 +26,7 @@ const scripts = {
   accountAddress: 'addr_test1waccount',
   accountHash: 'dd'.repeat(28),
   agentKeyHash: 'ee'.repeat(28),
+  agentAddress: 'addr_test1qagent',
   capHash: '11'.repeat(28),
   feeHash: '22'.repeat(28),
   payeeHash: '33'.repeat(28),
@@ -60,5 +62,61 @@ describe('agentAccountFile', () => {
     const old = agentAccountFile({ ...record, approved: undefined, cosignLovelace: undefined }, scripts, 'x')
     expect(old.approved).toEqual([])
     expect(old.cosignThreshold).toBeNull()
+  })
+})
+
+describe('recordFromFile', () => {
+  const file = agentAccountFile(record, scripts, 'HU-DDDD-DDDD')
+  const text = JSON.stringify(file)
+
+  it('carries what a payment needs besides the key: the rulebook output and the agent address', () => {
+    expect(file.settingsRef).toEqual(record.settingsRef)
+    expect(file.agentAddress).toBe('addr_test1qagent')
+  })
+
+  it('gives back an open account with the same rules and no agent key', () => {
+    const r = recordFromFile(text, record.ownerKeyHash, 42)
+    expect(r).toMatchObject({
+      ownerKeyHash: record.ownerKeyHash,
+      agentWords: [],
+      agentKeyHash: scripts.agentKeyHash,
+      agentAddress: 'addr_test1qagent',
+      capLovelace: record.capLovelace,
+      maxFeeLovelace: record.maxFeeLovelace,
+      periodMs: record.periodMs,
+      approved: record.approved,
+      cosignLovelace: record.cosignLovelace,
+      settingsSeed: record.settingsSeed,
+      accountSeed: record.accountSeed,
+      settingsRef: record.settingsRef,
+      status: 'open',
+      createdAt: 42,
+    })
+  })
+
+  it("refuses another owner's account", () => {
+    expect(() => recordFromFile(text, 'ab'.repeat(28))).toThrow('FILE_OTHER_OWNER')
+  })
+
+  it('refuses what is not an account file', () => {
+    expect(() => recordFromFile('not json', record.ownerKeyHash)).toThrow('FILE_NOT_JSON')
+    expect(() => recordFromFile('{"huar":1,"network":"mainnet"}', record.ownerKeyHash)).toThrow('FILE_NOT_HUAR')
+    expect(() => recordFromFile('null', record.ownerKeyHash)).toThrow('FILE_NOT_HUAR')
+  })
+
+  it('refuses a file with a broken or missing field', () => {
+    const broken = (patch: object) => JSON.stringify({ ...file, ...patch })
+    expect(() => recordFromFile(broken({ capLovelace: '-5' }), record.ownerKeyHash)).toThrow('FILE_INCOMPLETE')
+    expect(() => recordFromFile(broken({ settingsSeed: { txHash: 'zz', outputIndex: 0 } }), record.ownerKeyHash)).toThrow('FILE_INCOMPLETE')
+    expect(() => recordFromFile(broken({ approved: [{ address: 'addr1mainnet', label: 'x' }] }), record.ownerKeyHash)).toThrow('FILE_INCOMPLETE')
+    expect(() => recordFromFile(broken({ agentAddress: 'addr1mainnet' }), record.ownerKeyHash)).toThrow('FILE_INCOMPLETE')
+  })
+
+  it('still reads a file exported before it carried the agent address', () => {
+    const { agentAddress: _, settingsRef: __, ...older } = file
+    const r = recordFromFile(JSON.stringify(older), record.ownerKeyHash)
+    expect(r.agentAddress).toBeUndefined()
+    expect(r.settingsRef).toBeUndefined()
+    expect(r.agentKeyHash).toBe(scripts.agentKeyHash)
   })
 })

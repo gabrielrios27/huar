@@ -1,6 +1,7 @@
 use aiken/fuzz
 use cardano/address.{Address, Inline, Script, VerificationKey, from_script}
 use cardano/assets
+use cardano/certificate.{RegisterCredential}
 use cardano/transaction.{
   Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
@@ -28,7 +29,12 @@ fn wallet() {
 }
 
 fn approved() {
-  [VerificationKey(supplier)]
+  [
+    Address {
+      payment_credential: VerificationKey(supplier),
+      stake_credential: None,
+    },
+  ]
 }
 
 fn to_key(key: ByteArray, lovelace: Int) -> Output {
@@ -232,8 +238,9 @@ test operator_change_is_free_when_the_payee_is_paid_in_full() {
   )
 }
 
-test the_payee_is_matched_by_payment_credential_only() {
-  // Same payment key with any stake key is still the approved payee.
+test the_payee_must_match_the_whole_address() fail {
+  // The supplier's payment key under the thief's stake key: the thief would
+  // get the delegation, and the supplier's wallet would not show the money.
   let with_stake = Output {
     ..to_key(supplier, 5 * ada),
     address: Address {
@@ -282,7 +289,61 @@ test allow_list_must_not_be_empty() {
 }
 
 test allow_list_must_not_approve_the_account_itself() {
-  !payee_params_valid(wallet(), [VerificationKey(supplier), wallet()])
+  !payee_params_valid(wallet(), [from_script(wallet_hash), ..approved()])
+}
+
+test allow_list_must_not_approve_the_account_under_another_stake_key() {
+  let staked = Address {
+    payment_credential: wallet(),
+    stake_credential: Some(Inline(VerificationKey(thief))),
+  }
+  !payee_params_valid(wallet(), [staked, ..approved()])
+}
+
+test allow_list_with_a_payee_is_valid() {
+  payee_params_valid(wallet(), approved())
+}
+
+test an_approved_base_address_is_paid() {
+  // A payee approved with its stake key is paid at exactly that address.
+  let base = Address {
+    payment_credential: VerificationKey(supplier),
+    stake_credential: Some(Inline(VerificationKey(supplier))),
+  }
+  outflow_reaches_approved(
+    payment(
+      60 * ada,
+      55 * ada,
+      0,
+      [Output { ..to_key(supplier, 5 * ada), address: base }],
+    ),
+    wallet(),
+    token,
+    [base],
+  )
+}
+
+test no_treasury_donation_in_a_payment() fail {
+  // The payee is paid in full by the thief, while the account's lovelace goes
+  // to the treasury: no theft, but no value leaves outside the outputs.
+  let tx = payment(60 * ada, 55 * ada, 10 * ada, [to_key(supplier, 5 * ada)])
+  payee_ok(Transaction { ..tx, treasury_donation: Some(5 * ada) })
+}
+
+test no_registration_deposit_in_a_payment() fail {
+  // A registration deposit is refunded to whoever later unregisters.
+  let tx = payment(60 * ada, 58 * ada, 10 * ada, [to_key(supplier, 2 * ada)])
+  payee_ok(
+    Transaction {
+      ..tx,
+      certificates: [
+        RegisterCredential {
+          credential: VerificationKey(thief),
+          deposit: Never,
+        },
+      ],
+    },
+  )
 }
 
 test any_outflow_paid_in_full_to_the_payee_passes(

@@ -29,7 +29,7 @@ import {
   type UTxO,
 } from '@meshsdk/core'
 
-import { cosignAboveScript, payeeAllowListScript, paymentCredential } from './mandate'
+import { cosignAboveScript, payeeAllowListScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
 import { attributeRefusal, capAfter, shortError } from './rules'
 export { capAfter, shortError }
@@ -152,7 +152,7 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const feeHash = resolveScriptHash(fee.code, fee.version)
   // Our own rules, when the account was issued with them.
   const payee = r.approved?.length
-    ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => paymentCredential(p.address)) })
+    ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
     : null
   const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
   const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
@@ -196,6 +196,27 @@ export function agentOf(words: string[]) {
     agents.set(id, found)
   }
   return found
+}
+
+/**
+ * Who the agent is: from its words when this browser holds them, else from the
+ * record (an account restored from its file, without the key).
+ */
+export async function agentIdentity(r: AccountRecord): Promise<{ keyHash: string; address: string }> {
+  if (r.agentWords.length > 0) return agentOf(r.agentWords)
+  // An address of '' means unknown: a file exported before it carried one.
+  if (r.agentKeyHash) return { keyHash: r.agentKeyHash, address: r.agentAddress ?? '' }
+  throw new Error('This account has no agent key in this browser.')
+}
+
+/** Whether the words are this account's agent (when restoring the key). */
+export async function wordsMatchAgent(r: AccountRecord, words: string[]): Promise<boolean> {
+  if (words.length !== 24 && words.length !== 15 && words.length !== 12) return false
+  try {
+    return (await agentOf(words)).keyHash === r.agentKeyHash
+  } catch {
+    return false
+  }
 }
 
 // ---------- creating an account: three signatures ----------
@@ -324,16 +345,54 @@ export function readCapState(u: UTxO, capHash: string): CapState | null {
   }
 }
 
+/** The script hashes of the rules the account's datum lists on chain. */
+export function datumRuleHashes(u: UTxO): string[] | null {
+  try {
+    if (!u.output.plutusData) return null
+    type D = { fields?: D[]; map?: { k: D; v: D }[]; bytes?: string }
+    const d = deserializeDatum<D>(u.output.plutusData)
+    const m = d.fields?.[0]?.map
+    return m ? m.map((e) => e.k.bytes ?? '') : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the rules this app derives for the account are the ones on chain. They
+ * differ when the record was edited, or when the account was issued by another
+ * version of the scripts: then a payment or a close from here would fail.
+ */
+export function rulesMatchChain(s: AccountScripts, u: UTxO): boolean {
+  const onChain = datumRuleHashes(u)
+  if (!onChain) return false
+  const ours = [s.capHash, s.feeHash, s.payeeHash, s.cosignHash].filter((h): h is string => !!h)
+  return ours.length === onChain.length && ours.every((h) => onChain.includes(h))
+}
+
 export async function findAccountUtxo(s: AccountScripts): Promise<UTxO | undefined> {
   const unit = s.accountHash + ACCOUNT_TOKEN_NAME
   const utxos = await provider.fetchAddressUTxOs(s.accountAddress)
   return utxos.find((u) => u.output.amount.some((a) => a.unit === unit))
 }
 
+/**
+ * The rulebook's output: at the saved reference when it is still there, else
+ * the one output at the rulebook's address that holds its token.
+ */
+export async function findSettingsUtxo(s: AccountScripts, ref?: Ref): Promise<UTxO | undefined> {
+  const policy = resolveScriptHash(s.settings.code, s.settings.version)
+  const here = await provider.fetchAddressUTxOs(s.settingsAddress)
+  return (
+    here.find((x) => ref && x.input.txHash === ref.txHash && x.input.outputIndex === ref.outputIndex) ??
+    here.find((x) => x.output.amount.some((a) => a.unit.startsWith(policy)))
+  )
+}
+
 // ---------- deposits ----------
 
 export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
-  const agent = await agentOf(r.agentWords)
+  const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('The account was not found on chain.')
@@ -357,12 +416,10 @@ export async function agentPay(
   /** The owner's wallet, when the owner co-signs (cosign_above). */
   cosigner?: OwnerWallet,
 ): Promise<PayOutcome> {
+  if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   const agent = await agentOf(r.agentWords)
   const s = deriveScripts(r, agent.keyHash)
-  const [accountUtxo, settingsUtxo] = await Promise.all([
-    findAccountUtxo(s),
-    provider.fetchUTxOs(r.settingsRef!.txHash).then((us) => us.find((u) => u.input.outputIndex === r.settingsRef!.outputIndex)),
-  ])
+  const [accountUtxo, settingsUtxo] = await Promise.all([findAccountUtxo(s), findSettingsUtxo(s, r.settingsRef)])
   if (!accountUtxo || !settingsUtxo) throw new Error('The account or its rulebook was not found on chain.')
   // The chain is the source of truth for what was spent this week.
   const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
@@ -406,12 +463,14 @@ export async function agentPay(
 
 /** The owner sends the agent ADA for its fees. */
 export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
-  const agent = await agentOf(r.agentWords)
+  const agent = await agentIdentity(r)
+  if (!agent.address) throw new Error('NO_AGENT_KEY')
   return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
 }
 
 /** The agent returns what it has left to `to` (after the account is closed). */
 export async function sweepAgent(r: AccountRecord, to: string): Promise<string | null> {
+  if (r.agentWords.length === 0) return null
   const agent = await agentOf(r.agentWords)
   const have = await balanceAt(agent.address)
   if (have < 2n * ADA) return null
@@ -422,7 +481,7 @@ export async function sweepAgent(r: AccountRecord, to: string): Promise<string |
 // ---------- emergency close ----------
 
 export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<string> {
-  const agent = await agentOf(r.agentWords)
+  const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('The account was not found on chain.')

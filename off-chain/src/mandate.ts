@@ -7,8 +7,8 @@
 // `spenderScripts` on spend, `deregisterScripts` on close). Both are stateless:
 // their entry in the account datum's `spenders` carries `data: 0`.
 
-import { applyScript, type Credential, credentialToData } from "@contracts-library/meshjs";
-import { type PlutusScript, resolveScriptHash } from "@meshsdk/core";
+import { addressToData, applyScript, type Credential, credentialToData } from "@contracts-library/meshjs";
+import { deserializeAddress, type PlutusScript, resolveScriptHash } from "@meshsdk/core";
 
 import { type Blueprint, bundledBlueprint, findValidator } from "./contract.js";
 
@@ -21,8 +21,11 @@ export type AccountPin = {
 };
 
 export type PayeeAllowListParams = AccountPin & {
-  /** Payment credentials the account may pay. Not empty, not the account itself. */
-  approved: Credential[];
+  /**
+   * Bech32 addresses the account may pay. Not empty, not the account itself.
+   * The whole address is matched, stake part included (spec/huar.md §5.1).
+   */
+  approved: string[];
 };
 
 export type CosignAboveParams = AccountPin & {
@@ -42,20 +45,30 @@ function blueprintOrThrow(blueprint: Blueprint | null): Blueprint {
   return blueprint;
 }
 
+/** The payment credential of a bech32 address. */
+export function paymentCredentialOf(address: string): Credential {
+  const a = deserializeAddress(address);
+  if (a.scriptHash) return { kind: "script", hash: a.scriptHash };
+  if (a.pubKeyHash) return { kind: "key", hash: a.pubKeyHash };
+  throw new Error(`${address} has no payment credential.`);
+}
+
+const sameCredential = (a: Credential, b: Credential) => a.kind === b.kind && a.hash === b.hash;
+
 /** `payee_allow_list`: whatever the account pays out reaches approved payees. */
 export function payeeAllowListScript(
   params: PayeeAllowListParams,
   blueprint: Blueprint | null = bundledBlueprint,
 ): PlutusScript {
   if (params.approved.length === 0) throw new Error("payee_allow_list needs at least one approved payee.");
-  if (params.approved.some((c) => c.kind === params.wallet.kind && c.hash === params.wallet.hash)) {
+  if (params.approved.some((a) => sameCredential(paymentCredentialOf(a), params.wallet))) {
     throw new Error("payee_allow_list cannot approve the account itself.");
   }
   const code = findValidator(blueprintOrThrow(blueprint), "payee_allow_list.withdraw");
   return applyScript(code, [
     credentialToData(params.wallet),
     params.walletTokenName,
-    params.approved.map(credentialToData),
+    params.approved.map(addressToData),
   ]);
 }
 
