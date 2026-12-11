@@ -6,7 +6,7 @@ use cardano/transaction.{
   Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
 use huar/mandate.{
-  cosign_params_valid, cosigned_when_above, outflow_reaches_approved,
+  OwnerSigns, cosign_params_valid, cosigned_when_above, outflow_reaches_approved,
   payee_params_valid, wallet_outflow,
 }
 
@@ -383,7 +383,7 @@ test any_outflow_that_reaches_the_thief_fails(
 // --------------------------------------------------------------- cosign_above
 
 fn cosign_ok(tx: Transaction) -> Bool {
-  cosigned_when_above(tx, wallet(), token, 10 * ada, owner)
+  cosigned_when_above(tx, wallet(), token, 10 * ada, owner, OwnerSigns)
 }
 
 test below_the_threshold_the_operator_alone_is_enough() {

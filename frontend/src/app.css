@@ -1340,3 +1340,71 @@ input.memo:focus {
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
+/* ---------- signed mandates (owner) ---------- */
+.mandates {
+  margin-top: 0.5rem;
+}
+
+.mandates > summary {
+  cursor: pointer;
+  color: var(--act);
+  font-weight: 600;
+  font-size: 0.875rem;
+  inline-size: fit-content;
+}
+
+.mandates > summary .count {
+  margin-inline-start: 0.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--act-tint);
+  font-size: 0.75rem;
+}
+
+.mandate-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+}
+
+.mandate-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.mandate-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.6rem 0.75rem;
+  align-items: end;
+  margin-top: 0.5rem;
+}
+
+.mandate-form select {
+  inline-size: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(98.5% 0.006 165);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.mandate-form .check {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.8125rem;
+  grid-column: 1 / -1;
+}
+
+.mandate-form .btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}

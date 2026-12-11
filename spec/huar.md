@@ -107,12 +107,55 @@ the owner's key hash must be among the transaction's required signers.
 Parameters: wallet credential, wallet NFT name, `threshold` (lovelace), owner
 key hash.
 
+**Or a mandate the owner signed beforehand.** The owner does not have to be
+online when the agent pays. Instead of signing the transaction, the owner can
+sign a *mandate* with their wallet's `signData` (CIP-30, a CIP-8 `COSE_Sign1`
+message), and the operator passes it in the rule's redeemer:
+
+```
+Mandate {
+  account: ScriptHash,               -- the wallet's script hash: no other account
+  payee: Address,                    -- the whole address, stake part included
+  max: Lovelace,                     -- per payment
+  until: POSIXTime,                  -- the transaction's upper bound must be at or before it
+  single_use: Option<OutputReference>,  -- Some(ref): the transaction must spend `ref`
+}
+
+Redeemer = OwnerSigns                                  -- constructor 0, no fields
+         | WithMandate { mandate, protected, key, signature }   -- constructor 1
+```
+
+With `WithMandate`, an outflow `D` above `threshold` passes when all of these
+hold:
+
+1. `blake2b_224(key)` is the owner's key hash.
+2. `signature` is a valid Ed25519 signature by `key` of the COSE
+   `Sig_structure` `["Signature1", protected, h'', serialise(mandate)]`: the
+   payload signed is the mandate's Plutus data CBOR, the one the script
+   computes. `protected` is the wallet's protected header, passed as is.
+3. `mandate.account` is this wallet's script hash.
+4. `D <= mandate.max`, and the outputs at `mandate.payee` hold at least `D`.
+5. The transaction's validity range has a finite upper bound at or before
+   `mandate.until`.
+6. If `mandate.single_use` is `Some(ref)`, the transaction spends `ref`. Naming the
+   account's current output makes the mandate single-use: the payment spends
+   that output, so no later transaction can.
+
+`OwnerSigns` is the library's default redeemer for a spender script
+(`Constr 0 []`), so a payment without a mandate is built exactly as before.
+
+A mandate without `single_use` can be used again until `until`, each payment at
+most `max` and all of them inside the period cap. The owner picks: one
+payment (`single_use`), or "up to `max` each, to this payee, until Friday".
+
 ## 6. Invariants
 
 1. Only an operator listed in the settings can start a payment.
 2. In any period, the wallet's net outflow is at most `maxSpend`.
 3. The wallet's net outflow always reaches approved payees (`A >= D`).
-4. A payment above `threshold` carries the owner's signature.
+4. A payment above `threshold` carries the owner's signature, or a mandate
+   the owner signed that names this account, this payee, at least this amount
+   and a deadline the transaction meets.
 5. The fee of a payment is at most `maxFee`.
 6. Only the owner can change rules, operators, or close the account, and
    closing returns every remaining asset.
@@ -132,6 +175,10 @@ key hash.
 | Operator removes a rule during a payment | Rejected by the wallet: a spend keeps the `spenders` keys fixed |
 | Attacker adds itself as an operator | Rejected: only the owner can apply a new settings config |
 | A spend with a backdated validity range claims an old period's budget | Rejected by `lovelace_spending_period_limit` |
+| Operator reuses a mandate for another payee, a larger amount or after its deadline | Rejected by `cosign_above`: the signed mandate fixes all three |
+| Operator uses a mandate signed for another account of the same owner | Rejected by `cosign_above`: the mandate names the account's script hash |
+| Operator edits a mandate's fields | Rejected by `cosign_above`: the signature covers the mandate's CBOR, which the script computes itself |
+| Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
 
 ## 8. Known limits
 
@@ -140,6 +187,8 @@ key hash.
 - Spending caps count lovelace only.
 - A large payment can be split into several at or below `threshold`, each
   without the owner. The period cap still bounds the total.
+- A mandate cannot be revoked before its deadline, except by closing the
+  account. Keep deadlines short, or make it single-use.
 - The allow-list is fixed when the account is issued. Changing payees means
   closing the account and issuing a new one (or a future `UpdatePermissions`
   flow that unregisters and re-publishes the rule).

@@ -1,5 +1,6 @@
 //// Huar `cosign_above` spender script (withdraw-0, stateless): a payment whose
-//// net outflow is above `threshold` lovelace also needs the owner's signature.
+//// net outflow is above `threshold` lovelace also needs the owner's signature,
+//// or a mandate the owner signed beforehand that covers it.
 //// See spec/huar.md §5.2.
 
 use aiken/crypto.{VerificationKeyHash}
@@ -8,7 +9,7 @@ use cardano/assets.{AssetName, Lovelace}
 use cardano/certificate.{Certificate}
 use cardano/transaction.{Transaction}
 use contracts_library/smart_wallet/withdrawal
-use huar/mandate.{cosign_params_valid, cosigned_when_above}
+use huar/mandate.{CosignRedeemer, cosign_params_valid, cosigned_when_above}
 
 validator cosign_above(
   wallet: Credential,
@@ -29,7 +30,7 @@ validator cosign_above(
     )
   }
 
-  withdraw(_redeemer: Data, account: Credential, self: Transaction) {
+  withdraw(redeemer: CosignRedeemer, account: Credential, self: Transaction) {
     expect Script(own_hash) = account
     withdrawal.reference_withdraw(
       self,
@@ -38,7 +39,14 @@ validator cosign_above(
       own_hash,
       withdrawal.Spender,
       fn(t) {
-        cosigned_when_above(t, wallet, wallet_token_name, threshold, owner)
+        cosigned_when_above(
+          t,
+          wallet,
+          wallet_token_name,
+          threshold,
+          owner,
+          redeemer,
+        )
       },
     )
   }
