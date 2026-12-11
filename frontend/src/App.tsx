@@ -19,6 +19,7 @@ import {
   rulesMatchChain,
   sweepAgent,
   topUpAgent,
+  waitForTx,
   type CapState,
   newAgentWords,
   newPayment,
@@ -36,7 +37,8 @@ import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger } from './ui/Ledger'
 import { Mark } from './ui/Mark'
-import { AdaInput, AddrLink, Copy, Frame, Microprint, short, toLovelace, TxLink } from './ui/parts'
+import { toLovelace } from './ui/amount'
+import { AdaInput, AddrLink, Copy, Frame, Microprint, short, TxLink } from './ui/parts'
 import { Rosette } from './ui/Rosette'
 import './app.css'
 
@@ -75,6 +77,9 @@ function untilReset(now: number) {
 
 type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
 
+/** How long a sent payment may take to show on chain before it counts as lost. */
+const SETTLE_MS = 15 * 60_000
+
 /** Payments left "signing" by a closed tab: settle them from the chain. */
 async function reconcile(r: AccountRecord): Promise<AccountRecord> {
   const stale = r.payments.filter((p) => p.status === 'signing')
@@ -85,6 +90,9 @@ async function reconcile(r: AccountRecord): Promise<AccountRecord> {
       if (p.txHash) {
         const outs = await provider.fetchUTxOs(p.txHash).catch(() => [])
         if (outs.length > 0) return { ...p, status: 'paid' as const }
+        // Sent, not on chain yet: it may still land. Leave it signing; settleLater
+        // watches it. Only a payment sent long ago and never seen is lost.
+        if (Date.now() - p.at < SETTLE_MS) return p
       }
       return { ...p, status: 'refused' as const, rule: 'notsent' as const, reason: 'INTERRUPTED' }
     }),
@@ -230,6 +238,7 @@ export default function App() {
       if (r) saveRecord(r)
       setRecord(r)
       setSteps(stepsOf(r))
+      if (r) settleLater(r, o)
     } catch (e) {
       setError(friendly(e, t))
     } finally {
@@ -351,6 +360,24 @@ export default function App() {
       await refresh(record, owner)
     } catch (e) {
       setError(friendly(e, t))
+    }
+  }
+
+  /** Watches payments a closed tab sent and the chain has not shown yet. */
+  function settleLater(r: AccountRecord, o: OwnerWallet) {
+    for (const p of r.payments) {
+      if (p.status !== 'signing' || !p.txHash) continue
+      waitForTx(p.txHash, Math.max(30_000, SETTLE_MS - (Date.now() - p.at)))
+        .then(() => ({ status: 'paid' as const }))
+        .catch(() => ({ status: 'refused' as const, rule: 'notsent' as const, reason: 'INTERRUPTED' }))
+        .then((patch) => {
+          // The latest saved record: other payments may have landed meanwhile.
+          const now = loadRecord(o.keyHash)
+          if (!now) return
+          const next = { ...now, payments: now.payments.map((x) => (x.id === p.id ? { ...x, ...patch } : x)) }
+          persist(next)
+          refresh(next, o)
+        })
     }
   }
 
@@ -876,9 +903,12 @@ function Open({
   // What the rules will say, before anything is signed.
   const unapproved = approvedList.length > 0 && payeeOk && !approvedList.some((p) => p.address === payee)
   const needsOwner = cosignAt !== null && !!amountL && amountL > cosignAt
+  const hasKey = record.agentWords.length > 0
   // The ledger asks every output for about 1 ADA at least.
   const tooSmall = !!amountL && amountL < ADA
-  const verdict: 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !amountL
+  const verdict: 'nokey' | 'enter' | 'min' | 'over' | 'payee' | 'cosign' | 'ok' = !hasKey
+    ? 'nokey'
+    : !amountL
     ? 'enter'
     : tooSmall
       ? 'min'
@@ -897,7 +927,6 @@ function Open({
   // A payment, a deposit and a close all spend the account's one output: only
   // one of them can be in flight, or the second spends an output that is gone.
   const accountBusy = busy || depBusy || closeBusy
-  const hasKey = record.agentWords.length > 0
   const [words, setWords] = useState('')
   const [wordsBad, setWordsBad] = useState(false)
   const canSend = hasKey && !accountBusy && !!amountL && !tooSmall && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
@@ -1168,12 +1197,12 @@ function Open({
             </div>
           </div>
           <div className="verdict" data-over={verdict === 'over' || verdict === 'payee' || undefined} data-owner={verdict === 'cosign' || undefined} aria-live="polite">
-            {!hasKey && (
+            {verdict === 'nokey' && (
               <>
-                <b>{t('console.noKey')}</b> {t('console.noKey.d')}{' '}
+                <b>{t('console.noKey')}</b> {t('console.noKey.d')}
               </>
             )}
-            {hasKey && verdict === 'enter' && t('console.enter')}
+            {verdict === 'enter' && t('console.enter')}
             {verdict === 'min' && (
               <>
                 <b>{t('console.min')}</b> {t('console.min.d')}

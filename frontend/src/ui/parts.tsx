@@ -113,4 +113,3 @@ export function AdaInput({
   )
 }
 
-export { cleanAda, toLovelace } from './amount'
