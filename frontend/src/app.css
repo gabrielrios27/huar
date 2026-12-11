@@ -1307,3 +1307,13 @@
   outline: 2px solid var(--act);
   outline-offset: 2px;
 }
+
+.hint.addr {
+  flex-wrap: wrap;
+}
+
+.warn-line {
+  flex-basis: 100%;
+  margin-top: 0.1rem;
+  color: var(--ink-2);
+}
