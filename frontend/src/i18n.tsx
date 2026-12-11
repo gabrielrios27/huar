@@ -47,7 +47,7 @@ const en = {
 
   'hero.title': 'Spending mandates your agents cannot break.',
   'hero.lede':
-    'Huar is a business account on Cardano. Give an employee or an AI agent a weekly cap; the ledger refuses every payment outside it, and you can close the account at any moment.',
+    'Huar is a business account on Cardano. Give an employee or an AI agent a weekly limit, the payees it may pay, and an amount above which you co-sign. The ledger refuses every payment outside those rules, and you can close the account at any moment.',
   'hero.connect': 'Connect {name}',
   'hero.waiting': 'Waiting for your wallet…',
   'hero.nowallet.1': 'No Cardano wallet found in this browser. Install',
@@ -221,7 +221,7 @@ const es: Record<Key, string> = {
 
   'hero.title': 'Mandatos de gasto que tus agentes no pueden romper.',
   'hero.lede':
-    'Huar es una cuenta empresarial en Cardano. Dale a un empleado o a un agente de IA un tope semanal; la red rechaza todo pago fuera de él, y puedes cerrar la cuenta en cualquier momento.',
+    'Huar es una cuenta empresarial en Cardano. Dale a un empleado o a un agente de IA un límite semanal, los destinatarios a los que puede pagar y un monto a partir del cual firmas tú. La red rechaza todo pago fuera de esas reglas, y puedes cerrar la cuenta en cualquier momento.',
   'hero.connect': 'Conectar {name}',
   'hero.waiting': 'Esperando a tu billetera…',
   'hero.nowallet.1': 'No hay una billetera de Cardano en este navegador. Instala',

@@ -465,6 +465,7 @@ function Specimen({
   const demo: Payment[] = [
     { id: 'a', serial: 'HU-SPEC-IMEN·0001', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 2), status: 'paid' },
     { id: 'b', serial: 'HU-SPEC-IMEN·0002', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 9), status: 'refused', rule: 'cap', after: String(24n * ADA) },
+    { id: 'c', serial: 'HU-SPEC-IMEN·0003', lovelace: String(3n * ADA), payee: 'addr_test1qunknown00000000000', payeeLabel: t('console.custom'), at: Date.UTC(2026, 11, 9, 14, 21), status: 'refused', rule: 'payee' },
   ]
   return (
     <>
