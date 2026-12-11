@@ -46,6 +46,8 @@ just clean    # Remove build artifacts
 just frontend   # http://localhost:5173, against Cardano Preprod
 ```
 
+It builds the on-chain blueprint first, because the app reads Huar's own two rules from it. If the blueprint is missing, the app still runs and issues accounts with the library's rules only.
+
 You need a CIP-30 browser wallet (Lace or Eternl) set to **Preprod** with some test ADA from the [faucet](https://docs.cardano.org/cardano-testnets/tools/faucet). The app reads the chain through Koios' public Preprod API with no key. For a higher rate limit, copy `frontend/.env.example` to `frontend/.env.local` and set your own `VITE_KOIOS_TOKEN` (free at [koios.rest](https://koios.rest)) or a Blockfrost Preprod `VITE_BLOCKFROST_KEY`. That file is ignored by git.
 
 What you can do in it:

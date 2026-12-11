@@ -37,8 +37,9 @@ test-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · testing · React + MeshJS{{NORMAL}}'
     @just -f frontend/Justfile test
 
-# Run the Huar dApp on http://localhost:5173 against Preprod.
-frontend:
+# Run the Huar dApp on http://localhost:5173 against Preprod. It builds the
+# blueprint first: the app reads Huar's own rules from it.
+frontend: build-on-chain
     @just -f frontend/Justfile dev
 
 # --- Devnet (Yaci DevKit) ---
