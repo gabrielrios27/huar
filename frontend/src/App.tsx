@@ -39,6 +39,8 @@ import {
   wordsMatchAgent,
 } from './chain/huar'
 import { agentAccountFile, download, recordFromFile } from './chain/export'
+import { viewFragment } from './chain/viewLink'
+import { freshIds, notify, notifyAsk, titleWith } from './chain/notify'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
@@ -56,6 +58,7 @@ import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
+import { WeekChart } from './ui/WeekChart'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
 import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
@@ -271,6 +274,22 @@ export default function App() {
   const answered = useRef(new Set<string>())
   const reqAccount = useRef<string | null>(null)
   const [requests, setRequests] = useState<ApprovalRequest[]>([])
+  const notified = useRef<Set<string> | null>(null)
+  const [canAsk, setCanAsk] = useState(notifyAsk)
+  // The open requests' count in the tab's title, and a notification for each new
+  // one. Those already open when the page loads are counted, not announced.
+  useEffect(() => {
+    document.title = titleWith(requests.length)
+    const ids = requests.map((q) => q.id)
+    if (notified.current === null) {
+      notified.current = new Set(ids)
+      return
+    }
+    for (const id of freshIds(ids, notified.current)) {
+      const q = requests.find((x) => x.id === id)!
+      notify(t('notify.title'), t('notify.body', { x: fmtAda(q.lovelace) }) + (q.memo ? ` · ${q.memo}` : ''), id)
+    }
+  }, [requests, t])
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -806,6 +825,8 @@ export default function App() {
             rulebook={rulebook}
             onFreeze={freezeNow}
             requests={requests}
+            canAskNotify={canAsk}
+            onAllowNotify={() => Notification.requestPermission().then(() => setCanAsk(notifyAsk()))}
             onAsk={askOwner}
             onApprove={approveRequest}
             onDecline={declineRequest}
@@ -1173,6 +1194,8 @@ function Open({
   rulebook,
   onFreeze,
   requests,
+  canAskNotify,
+  onAllowNotify,
   onAsk,
   onApprove,
   onDecline,
@@ -1204,6 +1227,8 @@ function Open({
   rulebook: Rulebook | null
   onFreeze: (frozen: boolean) => Promise<boolean>
   requests: ApprovalRequest[]
+  canAskNotify: boolean
+  onAllowNotify: () => void
   onAsk: (payee: string, amount: bigint, memo: string, why: string) => Promise<boolean>
   onApprove: (q: ApprovalRequest, label: string) => Promise<void>
   onDecline: (id: string) => void
@@ -1501,6 +1526,7 @@ function Open({
                 <p className="hint">
                   <strong>{t('export.title')}</strong> {t('export.d')}
                 </p>
+                <p className="hint">{t('view.linkD')}</p>
                 <div className="for-agent-actions">
                   <button
                     type="button"
@@ -1509,6 +1535,7 @@ function Open({
                   >
                     {t('export.file')}
                   </button>
+                  <Copy text={`${location.origin}/${viewFragment(agentAccountFile(record, { ...scripts, agentAddress }, serial))}`} label={t('view.link')} />
                   {hasKey ? (
                     <span className="hint">
                       {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
@@ -1561,6 +1588,8 @@ function Open({
         disabled={accountBusy}
         onApprove={onApprove}
         onDecline={onDecline}
+        canAskNotify={canAskNotify}
+        onAllowNotify={onAllowNotify}
       />
 
       <section className="console" aria-labelledby="console-title">
@@ -1758,7 +1787,12 @@ function Open({
         </div>
       </section>
 
-      <Ledger payments={record.payments} cap={cap} exportName={`huar-${serial}-ledger`} />
+      <Ledger
+        payments={record.payments}
+        cap={cap}
+        exportName={`huar-${serial}-ledger`}
+        chart={<WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />}
+      />
     </>
   )
 }
