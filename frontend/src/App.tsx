@@ -79,9 +79,6 @@ function untilReset(now: number) {
 
 type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
 
-/** When this page was opened: payments still signing from before were sent by an earlier visit. */
-const PAGE_OPENED = Date.now()
-
 /** How long a sent payment may take to show on chain before it counts as lost. */
 const SETTLE_MS = 15 * 60_000
 
@@ -105,6 +102,17 @@ async function reconcile(r: AccountRecord): Promise<AccountRecord> {
   return { ...r, payments: settled }
 }
 
+// Errors the chain code throws as short codes, so they read in either language.
+const CODES: Record<string, Key> = {
+  SLOW_TX: 'err.slowTx',
+  NO_SEEDS: 'err.noSeeds',
+  NO_RULEBOOK: 'err.noRulebook',
+  ACCOUNT_NOT_YET: 'err.accountNotYet',
+  ACCOUNT_GONE: 'err.accountGone',
+  NO_FUNDS: 'err.noFunds',
+  WALLET_MISSING: 'err.walletMissing',
+}
+
 function friendly(e: unknown, t: T): string {
   console.error('[huar]', e)
   const msg = e instanceof Error ? e.message : typeof e === 'object' && e ? JSON.stringify(e) : String(e)
@@ -112,6 +120,7 @@ function friendly(e: unknown, t: T): string {
   if (msg === 'NOT_PREPROD') return t('err.notpreprod')
   if (msg === 'NO_AGENT_KEY') return t('err.noAgentKey')
   if (msg.startsWith('FILE_')) return t(`err.file.${msg.slice(5).toLowerCase()}` as Key)
+  if (msg in CODES) return t(CODES[msg])
   if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
   if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
   return shortError(msg)
@@ -143,6 +152,8 @@ export default function App() {
   const [supplier, setSupplier] = useState<string>('')
   const [rulesDrift, setRulesDrift] = useState(false)
   const [stranded, setStranded] = useState(0n)
+  // This page is sending a payment right now (a pending one from before is not).
+  const [sending, setSending] = useState(false)
 
   const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
   const [creating, setCreating] = useState(false)
@@ -307,6 +318,15 @@ export default function App() {
 
   async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean) {
     if (!record || (cosign && !owner)) return
+    setSending(true)
+    try {
+      await payNow(payee, payeeLabel, amount, cosign, record)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function payNow(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, record: AccountRecord) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = newPayment(record, serialBase, payee, payeeLabel, amount)
     let r: AccountRecord = { ...record, payments: [...record.payments, p] }
@@ -327,6 +347,12 @@ export default function App() {
         setShudder((s) => s + 1)
       }
     } catch (e) {
+      const sentAs = r.payments.find((x) => x.id === p.id)?.txHash
+      if (sentAs && owner) {
+        // It was sent and is slow to show: not refused. Settle it from the chain.
+        settleLater(r, owner)
+        return
+      }
       update({ status: 'refused', rule: 'notsent', reason: friendly(e, t) })
       setShudder((s) => s + 1)
     }
@@ -523,6 +549,7 @@ export default function App() {
             supplier={supplier}
             shudder={shudder}
             flash={flash}
+            sending={sending}
             onPay={pay}
             ownerName={owner?.name ?? "Lace"}
             onDeposit={addFunds}
@@ -861,6 +888,7 @@ function Open({
   supplier,
   shudder,
   flash,
+  sending,
   ownerName,
   onPay,
   onDeposit,
@@ -878,6 +906,7 @@ function Open({
   supplier: string
   shudder: number
   flash: number
+  sending: boolean
   ownerName: string
   onPay: (payee: string, label: string, amount: bigint, cosign: boolean) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
@@ -897,10 +926,10 @@ function Open({
   // plus change before it evaluates the scripts.
   const lowFuel = agentLovelace !== null && agentLovelace < 5n * ADA
   const [fuelBusy, setFuelBusy] = useState(false)
-  // A payment this page is sending. One left pending by an earlier visit is
-  // settled from the chain on its own and blocks nothing: above all not the
-  // emergency close.
-  const busy = record.payments.some((p) => p.status === 'signing' && p.at >= PAGE_OPENED)
+  // Only a payment this page is sending blocks the account's other actions. One
+  // still pending (sent before, slow to show) is settled from the chain on its
+  // own and blocks nothing: above all not the emergency close.
+  const busy = sending
 
   const [amount, setAmount] = useState('5')
   const [payeeMode, setPayeeMode] = useState<'supplier' | 'custom'>('supplier')

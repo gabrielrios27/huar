@@ -73,7 +73,7 @@ export async function waitForTx(txHash: string, timeoutMs = 300_000): Promise<UT
     }
     await wait(4000)
   }
-  throw new Error('The transaction was sent but is taking too long to confirm. Check it in the explorer.')
+  throw new Error('SLOW_TX')
 }
 
 type Signer = Payer
@@ -126,7 +126,7 @@ function withAccountLovelace(parts: PartEntry[], lovelace: bigint): PartEntry[] 
 export type AccountScripts = ReturnType<typeof deriveScripts>
 
 export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
-  if (!r.settingsSeed || !r.accountSeed) throw new Error('Account seeds are missing')
+  if (!r.settingsSeed || !r.accountSeed) throw new Error('NO_SEEDS')
   const owner = { kind: 'key' as const, hash: r.ownerKeyHash }
   const settings = settingsScript({
     seedUtxo: r.settingsSeed,
@@ -206,7 +206,7 @@ export async function agentIdentity(r: AccountRecord): Promise<{ keyHash: string
   if (r.agentWords.length > 0) return agentOf(r.agentWords)
   // An address of '' means unknown: a file exported before it carried one.
   if (r.agentKeyHash) return { keyHash: r.agentKeyHash, address: r.agentAddress ?? '' }
-  throw new Error('This account has no agent key in this browser.')
+  throw new Error('NO_AGENT_KEY')
 }
 
 /** Whether the words are this account's agent (when restoring the key). */
@@ -227,7 +227,7 @@ function pickSeed(utxos: UTxO[], avoid?: Ref): UTxO {
   const ok = utxos.filter((u) => !(avoid && u.input.txHash === avoid.txHash && u.input.outputIndex === avoid.outputIndex))
   const pure = ok.filter((u) => u.output.amount.length === 1).sort((a, b) => (lovelaceOf(b.output.amount) > lovelaceOf(a.output.amount) ? 1 : -1))
   const seed = pure[0] ?? ok[0]
-  if (!seed) throw new Error('Your wallet has no spendable funds on Preprod. Get test ADA from the faucet first.')
+  if (!seed) throw new Error('NO_FUNDS')
   return seed
 }
 
@@ -308,7 +308,7 @@ export async function createAccount(
     const res = await run(parts, owner.api, sent('launch', refOf(seed)))
     const settingsUtxo = res.utxos.find((u) => u.output.address === settingsAddress)
     const change = res.utxos.find((u) => u.output.address === owner.address && u.output.amount.length === 1)
-    if (!settingsUtxo) throw new Error('The rulebook output was not found on chain.')
+    if (!settingsUtxo) throw new Error('NO_RULEBOOK')
     r = {
       ...r,
       settingsSeed: refOf(seed),
@@ -367,7 +367,7 @@ export async function createAccount(
     progress('deposit', 'sign')
     const s = deriveScripts(r, agent.keyHash)
     const accountUtxo = await findAccountUtxo(s)
-    if (!accountUtxo) throw new Error('The account was not found on chain yet. Try again in a moment.')
+    if (!accountUtxo) throw new Error('ACCOUNT_NOT_YET')
     const parts = walletDepositParts({
       script: s.account,
       walletUtxo: accountUtxo,
@@ -460,7 +460,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
-  if (!accountUtxo) throw new Error('The account was not found on chain.')
+  if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const datum = s.datumWith(st.period, Number(st.accSpend))
   const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
@@ -485,7 +485,7 @@ export async function agentPay(
   const agent = await agentOf(r.agentWords)
   const s = deriveScripts(r, agent.keyHash)
   const [accountUtxo, settingsUtxo] = await Promise.all([findAccountUtxo(s), findSettingsUtxo(s, r.settingsRef)])
-  if (!accountUtxo || !settingsUtxo) throw new Error('The account or its rulebook was not found on chain.')
+  if (!accountUtxo || !settingsUtxo) throw new Error('ACCOUNT_GONE')
   // The chain is the source of truth for what was spent this week.
   const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const w = capAfter(state, r.periodMs, lovelace)
@@ -549,7 +549,7 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
   const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
-  if (!accountUtxo) throw new Error('The account was not found on chain.')
+  if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const parts = walletCloseParts({
     script: s.account,
     walletTokenName: ACCOUNT_TOKEN_NAME,

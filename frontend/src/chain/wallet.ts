@@ -30,7 +30,7 @@ export type OwnerWallet = {
 
 export async function connectWallet(id: string): Promise<OwnerWallet> {
   const w = injected()[id]
-  if (!w) throw new Error('That wallet is not installed in this browser.')
+  if (!w) throw new Error('WALLET_MISSING')
   const api = await w.enable()
   const mesh = await BrowserWallet.enable(id)
   const networkId = await mesh.getNetworkId()
