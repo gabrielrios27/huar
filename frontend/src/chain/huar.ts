@@ -263,8 +263,9 @@ export const shelfLovelace = (size: number): bigint => BigInt(Math.ceil(((size +
 /** The script itself, or where the shelf holds it. */
 const scriptInput = (p: PlutusScript, shelf: Shelf) => {
   const at = shelf.get(hashOf(p))
-  // Only the reference: the builder reads the script's hash and size from the output itself.
-  return at ? { reference: at, version: p.version } : p
+  // The hash, which a withdrawal needs; the builder reads the size from the
+  // output itself (it counts it in another CBOR wrapping than ours).
+  return at ? { reference: at, scriptHash: hashOf(p), version: p.version } : p
 }
 
 const stakeOf = (p: PlutusScript) => ({ type: 'SCRIPT' as const, value: hashOf(p) })
@@ -662,6 +663,9 @@ export async function agentPay(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
+    // The evaluated transaction, for whoever debugs a refusal from the console.
+    const tx = (err as { details?: { tx?: string } })?.details?.tx
+    if (tx) (globalThis as { huarRefusedTx?: string }).huarRefusedTx = tx
     const refusal = attributeRefusal(msg, s, w.accSpend > BigInt(r.capLovelace))
     return { ok: false, ...refusal, ...(refusal.rule === 'cap' ? { after: w.accSpend } : {}) }
   }
