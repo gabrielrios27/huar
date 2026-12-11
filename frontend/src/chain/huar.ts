@@ -34,7 +34,7 @@ import { NETWORK, NETWORK_ID, provider } from './provider'
 import { attributeRefusal, capAfter, shortError } from './rules'
 export { capAfter, shortError }
 import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
-import type { OwnerWallet } from './wallet'
+import { assertSameOwner, type OwnerWallet } from './wallet'
 
 export const ADA = 1_000_000n
 export const ACCOUNT_TOKEN_NAME = '4855415241434354' // "HUARACCT"
@@ -237,6 +237,7 @@ export async function createAccount(
   save: (r: AccountRecord) => void,
   progress: Progress,
 ): Promise<AccountRecord> {
+  await assertSameOwner(owner)
   const agent = await agentOf(r.agentWords)
   r = { ...r, status: 'creating' }
   save(r)
@@ -457,6 +458,7 @@ export async function findSettingsUtxo(s: AccountScripts, ref?: Ref): Promise<UT
 // ---------- deposits ----------
 
 export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
@@ -482,6 +484,7 @@ export async function agentPay(
   cosigner?: OwnerWallet,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
+  if (cosigner) await assertSameOwner(cosigner)
   const agent = await agentOf(r.agentWords)
   const s = deriveScripts(r, agent.keyHash)
   const [accountUtxo, settingsUtxo] = await Promise.all([findAccountUtxo(s), findSettingsUtxo(s, r.settingsRef)])
@@ -528,6 +531,7 @@ export async function agentPay(
 
 /** The owner sends the agent ADA for its fees. */
 export async function topUpAgent(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   if (!agent.address) throw new Error('NO_AGENT_KEY')
   return (await run([output({ address: agent.address, value: { lovelace } })], owner.api, onSigned)).hash
@@ -546,6 +550,7 @@ export async function sweepAgent(r: AccountRecord, to: string): Promise<string |
 // ---------- emergency close ----------
 
 export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
   const accountUtxo = await findAccountUtxo(s)
