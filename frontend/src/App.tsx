@@ -573,6 +573,7 @@ export default function App() {
             ownerName={owner?.name ?? "Lace"}
             onDeposit={addFunds}
             onFuel={fuelAgent}
+            ownerLovelace={ownerLovelace}
             onClose={close}
             onAgentKey={restoreAgentKey}
           />
@@ -712,6 +713,9 @@ function Issue({
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const rulesCount = ours ? 4 : 2
+  const capBad = !capL || capL < ADA
+  const depBad = !depL || depL < 5n * ADA
+  const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
   const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + BigInt(rulesCount) * 2n * ADA + 4n * ADA
   const low = !started && ownerLovelace !== null && ownerLovelace < needed
   const valid =
@@ -760,15 +764,18 @@ function Issue({
             <div className="fields">
               <div className="field">
                 <label htmlFor="cap">{t('issue.cap')}</label>
-                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={!capL || capL < ADA} />
+                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={capBad} aria-describedby={capBad ? 'cap-why' : undefined} />
+                {capBad && <span className="hint warn" id="cap-why">{t('issue.cap.min')}</span>}
               </div>
               <div className="field">
                 <label htmlFor="dep">{t('issue.deposit')}</label>
-                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={!depL || depL < 5n * ADA} />
+                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={depBad} aria-describedby={depBad ? 'dep-why' : undefined} />
+                {depBad && <span className="hint warn" id="dep-why">{t('issue.deposit.min')}</span>}
               </div>
               <div className="field">
                 <label htmlFor="fee">{t('issue.fee')}</label>
-                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={!feeL} />
+                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={feeBad} aria-describedby={feeBad ? 'fee-why' : undefined} />
+                {feeBad && <span className="hint warn" id="fee-why">{t('issue.fee.range')}</span>}
               </div>
             </div>
             {ours && (
@@ -912,6 +919,7 @@ function Open({
   onPay,
   onDeposit,
   onFuel,
+  ownerLovelace,
   onClose,
   onAgentKey,
 }: {
@@ -930,6 +938,7 @@ function Open({
   onPay: (payee: string, label: string, amount: bigint, cosign: boolean) => Promise<void>
   onDeposit: (amount: bigint) => Promise<void>
   onFuel: (amount: bigint) => Promise<void>
+  ownerLovelace: bigint | null
   onClose: () => Promise<void>
   onAgentKey: (words: string[]) => Promise<boolean>
 }) {
@@ -944,6 +953,8 @@ function Open({
   // The builder reserves an upper bound of the fee (about 2.6 ADA with four rules)
   // plus change before it evaluates the scripts.
   const lowFuel = agentLovelace !== null && agentLovelace < 5n * ADA
+  // About 1 ADA stays in the wallet for the transaction's fee and change.
+  const ownerCanSend = (x: bigint) => ownerLovelace === null || ownerLovelace >= x + ADA
   const [fuelBusy, setFuelBusy] = useState(false)
   // Only a payment this page is sending blocks the account's other actions. One
   // still pending (sent before, slow to show) is settled from the chain on its
@@ -984,6 +995,7 @@ function Open({
           : 'ok'
   const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
   const [depAmt, setDepAmt] = useState('20')
+  const depShort = !!toLovelace(depAmt) && !ownerCanSend(toLovelace(depAmt)!)
   const [depBusy, setDepBusy] = useState(false)
   const [closeArm, setCloseArm] = useState(false)
   const [closeBusy, setCloseBusy] = useState(false)
@@ -1119,11 +1131,19 @@ function Open({
             </dl>
             <div className="note-actions">
               <div className="inline-dep">
-                <AdaInput id="dep-more" label={t('open.deposit.label')} value={depAmt} onChange={setDepAmt} disabled={depBusy} />
+                <AdaInput
+                  id="dep-more"
+                  label={t('open.deposit.label')}
+                  value={depAmt}
+                  onChange={setDepAmt}
+                  disabled={depBusy}
+                  invalid={depShort}
+                  aria-describedby={depShort ? 'dep-more-why' : undefined}
+                />
                 <button
                   type="button"
                   className="btn ghost"
-                  disabled={accountBusy || !toLovelace(depAmt)}
+                  disabled={accountBusy || !toLovelace(depAmt) || depShort}
                   onClick={async () => {
                     const v = toLovelace(depAmt)
                     if (!v) return
@@ -1135,6 +1155,11 @@ function Open({
                   {depBusy ? t('open.depositing') : t('open.deposit')}
                 </button>
               </div>
+              {depShort && (
+                <span className="hint warn block" id="dep-more-why">
+                  {t('open.walletShort', { x: fmtAda(ownerLovelace ?? 0n) })}
+                </span>
+              )}
               <a className="btn" href="#console-title" onClick={(e) => {
                 e.preventDefault()
                 document.getElementById('console-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -1322,7 +1347,7 @@ function Open({
               <button
                 type="button"
                 className="btn ghost small"
-                disabled={fuelBusy}
+                disabled={fuelBusy || !ownerCanSend(5n * ADA)}
                 onClick={async () => {
                   setFuelBusy(true)
                   await onFuel(5n * ADA)
@@ -1332,6 +1357,7 @@ function Open({
                 {fuelBusy ? t('console.fueling') : t('console.fuelUp')}
               </button>
             )}
+            {lowFuel && !ownerCanSend(5n * ADA) && <span className="hint warn">{t('open.walletShort', { x: fmtAda(ownerLovelace ?? 0n) })}</span>}
           </div>
         </div>
       </section>
