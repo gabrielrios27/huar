@@ -572,7 +572,7 @@
 }
 
 .input[data-invalid] {
-  border-color: oklch(43% 0.135 22 / 0.5);
+  border-color: var(--refuse);
 }
 
 /* issuing steps: perforated tickets */

@@ -88,8 +88,10 @@ export function AdaInput({
   disabled,
   invalid,
   label,
+  'aria-describedby': describedBy,
 }: {
   label?: string
+  'aria-describedby'?: string
   id: string
   value: string
   onChange: (v: string) => void
@@ -106,6 +108,7 @@ export function AdaInput({
         disabled={disabled}
         aria-invalid={invalid || undefined}
         aria-label={label}
+        aria-describedby={describedBy}
         onChange={(e) => onChange(cleanAda(e.target.value))}
       />
       <span className="unit">ADA</span>

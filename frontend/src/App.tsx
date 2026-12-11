@@ -712,6 +712,9 @@ function Issue({
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const rulesCount = ours ? 4 : 2
+  const capBad = !capL || capL < ADA
+  const depBad = !depL || depL < 5n * ADA
+  const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
   const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + BigInt(rulesCount) * 2n * ADA + 4n * ADA
   const low = !started && ownerLovelace !== null && ownerLovelace < needed
   const valid =
@@ -760,15 +763,18 @@ function Issue({
             <div className="fields">
               <div className="field">
                 <label htmlFor="cap">{t('issue.cap')}</label>
-                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={!capL || capL < ADA} />
+                <AdaInput id="cap" value={cap} onChange={setCap} disabled={creating || started} invalid={capBad} aria-describedby={capBad ? 'cap-why' : undefined} />
+                {capBad && <span className="hint warn" id="cap-why">{t('issue.cap.min')}</span>}
               </div>
               <div className="field">
                 <label htmlFor="dep">{t('issue.deposit')}</label>
-                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={!depL || depL < 5n * ADA} />
+                <AdaInput id="dep" value={dep} onChange={setDep} disabled={creating || started} invalid={depBad} aria-describedby={depBad ? 'dep-why' : undefined} />
+                {depBad && <span className="hint warn" id="dep-why">{t('issue.deposit.min')}</span>}
               </div>
               <div className="field">
                 <label htmlFor="fee">{t('issue.fee')}</label>
-                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={!feeL} />
+                <AdaInput id="fee" value={fee} onChange={setFee} disabled={creating || started} invalid={feeBad} aria-describedby={feeBad ? 'fee-why' : undefined} />
+                {feeBad && <span className="hint warn" id="fee-why">{t('issue.fee.range')}</span>}
               </div>
             </div>
             {ours && (
