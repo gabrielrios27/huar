@@ -91,6 +91,8 @@ What the ledger enforces, whatever the app or the agent does (the full list is i
 - Above the co-sign amount, the owner's signature is required.
 - Closing returns every asset to the owner.
 
+**Send funds with Deposit, never straight to the account address.** An output at that address without the account token is not part of the account, and the wallet script never spends it: ADA sent there directly is locked for good (the library's own tests say so). The app says this next to the address and warns if it finds any.
+
 Known limits: the agent key lives in the browser's local storage, which is fine for a Preprod demo and not for real funds; a large payment can be split into several below the co-sign amount, which the weekly cap still bounds; the contracts-library is pre-release and not audited, and neither are our two scripts.
 
 ## Development

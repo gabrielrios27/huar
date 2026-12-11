@@ -424,6 +424,17 @@ export function rulesMatchChain(s: AccountScripts, u: UTxO): boolean {
   return ours.length === onChain.length && ours.every((h) => onChain.includes(h))
 }
 
+/**
+ * Lovelace sitting at the account's address without the account token: sent
+ * straight to the address instead of deposited. The wallet script never spends
+ * an output without its token, so it is locked for good.
+ */
+export async function strandedAt(s: AccountScripts): Promise<bigint> {
+  const unit = s.accountHash + ACCOUNT_TOKEN_NAME
+  const utxos = await provider.fetchAddressUTxOs(s.accountAddress)
+  return utxos.filter((u) => !u.output.amount.some((a) => a.unit === unit)).reduce((n, u) => n + lovelaceOf(u.output.amount), 0n)
+}
+
 export async function findAccountUtxo(s: AccountScripts): Promise<UTxO | undefined> {
   const unit = s.accountHash + ACCOUNT_TOKEN_NAME
   const utxos = await provider.fetchAddressUTxOs(s.accountAddress)

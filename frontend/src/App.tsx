@@ -18,6 +18,7 @@ import {
   lovelaceOf,
   readCapState,
   rulesMatchChain,
+  strandedAt,
   sweepAgent,
   topUpAgent,
   waitForTx,
@@ -141,6 +142,7 @@ export default function App() {
   const [capState, setCapState] = useState<CapState | null>(null)
   const [supplier, setSupplier] = useState<string>('')
   const [rulesDrift, setRulesDrift] = useState(false)
+  const [stranded, setStranded] = useState(0n)
 
   const [steps, setSteps] = useState<Record<Step, StepState>>(stepsOf(null))
   const [creating, setCreating] = useState(false)
@@ -213,6 +215,7 @@ export default function App() {
         const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
+        setStranded(await strandedAt(sc).catch(() => 0n))
         const st = u ? readCapState(u, sc.capHash) : null
         if (st) setCapState(st)
       }
@@ -482,6 +485,11 @@ export default function App() {
         </div>
       )}
 
+      {view === 'open' && stranded > 0n && (
+        <div className="alert" role="alert">
+          <b>{t('stranded.title', { x: fmtAda(stranded) })}</b> {t('stranded.d')}
+        </div>
+      )}
       {view === 'open' && rulesDrift && (
         <div className="alert" role="alert">
           <b>{t('drift.title')}</b> {t('drift.d')}
@@ -1090,6 +1098,7 @@ function Open({
             {scripts && (
               <p className="hint addr">
                 {t('open.address')} <AddrLink address={scripts.accountAddress} />
+                <span className="block warn-line">{t('open.address.warn')}</span>
               </p>
             )}
             {scripts && (
