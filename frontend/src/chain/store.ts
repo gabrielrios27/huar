@@ -55,7 +55,8 @@ export type AccountRecord = {
   createdAt: number
 }
 
-const key = (ownerKeyHash: string) => `huar:v1:${ownerKeyHash}`
+export const recordKey = (ownerKeyHash: string) => `huar:v1:${ownerKeyHash}`
+const key = recordKey
 
 export function loadRecord(ownerKeyHash: string): AccountRecord | null {
   try {
@@ -66,11 +67,26 @@ export function loadRecord(ownerKeyHash: string): AccountRecord | null {
   }
 }
 
-export function saveRecord(r: AccountRecord): void {
+/**
+ * Saves the record, unless the stored one is a newer account: another tab
+ * issued or restored an account since this one loaded. Writing over it would
+ * lose that account's agent key. Returns whether it saved.
+ */
+export function saveRecord(r: AccountRecord): boolean {
+  const cur = loadRecord(r.ownerKeyHash)
+  if (cur && cur.createdAt > r.createdAt) return false
+  const forgotten = Number(localStorage.getItem(forgotKey(r.ownerKeyHash)) ?? 0)
+  if (r.createdAt <= forgotten) return false
   localStorage.setItem(key(r.ownerKeyHash), JSON.stringify(r))
+  return true
 }
 
+const forgotKey = (ownerKeyHash: string) => `huar:v1:forgot:${ownerKeyHash}`
+
+/** Forgets the record, and that it existed: a tab still showing it cannot save it back. */
 export function forgetRecord(ownerKeyHash: string): void {
+  const cur = loadRecord(ownerKeyHash)
+  if (cur) localStorage.setItem(forgotKey(ownerKeyHash), String(cur.createdAt))
   localStorage.removeItem(key(ownerKeyHash))
 }
 
