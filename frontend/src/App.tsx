@@ -111,6 +111,7 @@ const CODES: Record<string, Key> = {
   ACCOUNT_GONE: 'err.accountGone',
   NO_FUNDS: 'err.noFunds',
   WALLET_MISSING: 'err.walletMissing',
+  WALLET_SWITCHED: 'err.walletSwitched',
 }
 
 function friendly(e: unknown, t: T): string {

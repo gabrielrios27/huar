@@ -39,3 +39,13 @@ export async function connectWallet(id: string): Promise<OwnerWallet> {
   const keyHash = deserializeAddress(address).pubKeyHash
   return { id, name: w.name.charAt(0).toUpperCase() + w.name.slice(1), icon: w.icon, api, mesh, address, keyHash }
 }
+
+/**
+ * The wallet still signs as the owner who connected. Lace and Eternl switch
+ * accounts without telling the page; a close or a co-sign from another account
+ * would fail with a bare "missing signature".
+ */
+export async function assertSameOwner(owner: OwnerWallet): Promise<void> {
+  const now = await owner.mesh.getChangeAddress()
+  if (now !== owner.address && deserializeAddress(now).pubKeyHash !== owner.keyHash) throw new Error('WALLET_SWITCHED')
+}
