@@ -112,6 +112,7 @@ export function Ledger({
                   </span>
                   {p.txHash && <TxLink hash={p.txHash}>{short(p.txHash, 6, 4)}</TxLink>}
                 </div>
+                {p.memo && <p className="memo-line">“{p.memo}”</p>}
                 {p.cosigned && <span className="cosigned">✓ {t('ledger.cosigned')}</span>}
                 {p.status === 'refused' && (
                   <p className="why">

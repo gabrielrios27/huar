@@ -22,6 +22,7 @@ const refused: Payment = {
   rule: 'ledger',
   txHash: undefined,
   reason: '=HYPERLINK("http://evil","click"), then more',
+  memo: '=SUM(A1)',
 }
 
 describe('ledgerCsv', () => {
@@ -29,7 +30,7 @@ describe('ledgerCsv', () => {
   const lines = csv.trimEnd().split('\r\n')
 
   it('has a header and one row per attempt, oldest first', () => {
-    expect(lines[0]).toBe('serial,time_utc,amount_ada,status,rule,payee,payee_address,cosigned,tx_hash,explorer,detail')
+    expect(lines[0]).toBe('serial,time_utc,amount_ada,status,rule,payee,payee_address,cosigned,tx_hash,explorer,detail,memo')
     expect(lines).toHaveLength(3)
     expect(lines[1]).toContain('HU-8151-42ED·0001,2026-12-10T14:02:00.000Z,5.000000,paid,,Demo supplier')
     expect(lines[1]).toContain(`https://preprod.cexplorer.io/tx/${'ab'.repeat(32)}`)
@@ -40,7 +41,8 @@ describe('ledgerCsv', () => {
   })
 
   it('defuses formulas and quotes commas', () => {
-    expect(lines[2].endsWith(`"'=HYPERLINK(""http://evil"",""click""), then more"`)).toBe(true)
+    expect(lines[2].endsWith(`"'=HYPERLINK(""http://evil"",""click""), then more",'=SUM(A1)`)).toBe(true)
+    expect(lines[1].endsWith(',')).toBe(true) // no memo: an empty last cell
     expect(cell('+1')).toBe("'+1")
     expect(cell('-1')).toBe("'-1")
     expect(cell('@x')).toBe("'@x")

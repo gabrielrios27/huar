@@ -21,6 +21,7 @@ import {
   deserializeAddress,
   deserializeDatum,
   MeshWallet,
+  message,
   output,
   type PartEntry,
   type Payer,
@@ -482,6 +483,8 @@ export async function agentPay(
   onSigned: (h: string) => void,
   /** The owner's wallet, when the owner co-signs (cosign_above). */
   cosigner?: OwnerWallet,
+  /** A concept or invoice number: public, on chain, as a CIP-20 message. */
+  memo?: string,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -512,7 +515,7 @@ export async function agentPay(
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
     // before anything is signed or sent.
-    built = await builder.build(parts, { payer: agent.wallet })
+    built = await builder.build(memo ? [...parts, message({ text: memo })] : parts, { payer: agent.wallet })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
