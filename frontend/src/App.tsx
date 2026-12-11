@@ -24,6 +24,7 @@ import {
   shortError,
   WEEK_MS,
 } from './chain/huar'
+import { agentAccountFile, download } from './chain/export'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { type AccountRecord, forgetRecord, loadRecord, type Payment, saveRecord } from './chain/store'
@@ -159,6 +160,7 @@ export default function App() {
     setRecord(r)
   }, [])
 
+  const sweeping = useRef(false)
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -166,7 +168,18 @@ export default function App() {
       const agent = await agentOf(r.agentWords)
       setAgentAddress(agent.address)
       setAgentKey(agent.keyHash)
-      setAgentLovelace(await balanceAt(agent.address))
+      const fuel = await balanceAt(agent.address)
+      setAgentLovelace(fuel)
+      // A closed account's agent returns its leftover fee ADA to the owner. Retried
+      // here so it still happens if the tab was closed right after the close.
+      if (r.status === 'closed' && o && fuel >= 2n * ADA && !sweeping.current) {
+        sweeping.current = true
+        sweepAgent(r, o.address)
+          .catch(() => null)
+          .finally(() => {
+            sweeping.current = false
+          })
+      }
       if (r.status === 'open' && r.settingsSeed && r.accountSeed) {
         const sc = deriveScripts(r, agent.keyHash)
         const u = await findAccountUtxo(sc)
@@ -307,8 +320,7 @@ export default function App() {
       persist({ ...record, status: 'closed', steps: { ...record.steps, close: hash } })
       setAccountLovelace(0n)
       // The agent's key is useless now: it returns its leftover fee ADA to the owner.
-      await sweepAgent(record, owner.address).catch(() => null)
-      await refresh(null, owner)
+      await refresh({ ...record, status: 'closed' }, owner)
     } catch (e) {
       setError(friendly(e, t))
     }
@@ -453,6 +465,7 @@ function Specimen({
   const demo: Payment[] = [
     { id: 'a', serial: 'HU-SPEC-IMEN·0001', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 2), status: 'paid' },
     { id: 'b', serial: 'HU-SPEC-IMEN·0002', lovelace: String(12n * ADA), payee: 'addr_test1qspecimen0000000000', payeeLabel: t('demo.payee'), at: Date.UTC(2026, 11, 9, 14, 9), status: 'refused', rule: 'cap', after: String(24n * ADA) },
+    { id: 'c', serial: 'HU-SPEC-IMEN·0003', lovelace: String(3n * ADA), payee: 'addr_test1qunknown00000000000', payeeLabel: t('console.custom'), at: Date.UTC(2026, 11, 9, 14, 21), status: 'refused', rule: 'payee' },
   ]
   return (
     <>
@@ -700,7 +713,7 @@ function Issue({
                         ? t('step.confirm')
                         : st.phase === 'done'
                           ? t('step.done')
-                          : t(`step.${s}.d` as Key)}
+                          : t(`step.${s}.d` as Key, { fuel: fmtAda(AGENT_FUEL, 0) })}
                   </span>
                   {st.hash && <TxLink hash={st.hash} />}
                 </div>
@@ -759,7 +772,9 @@ function Open({
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
   const serial = scripts ? serialOf(scripts.accountHash) : '…'
   const spent = capAfter(capState ?? { period: record.period, accSpend: BigInt(record.accSpend) }, record.periodMs, 0n, now).spentBefore
-  const lowFuel = agentLovelace !== null && agentLovelace < 7n * ADA
+  // The builder reserves an upper bound of the fee (about 2.6 ADA with four rules)
+  // plus change before it evaluates the scripts.
+  const lowFuel = agentLovelace !== null && agentLovelace < 5n * ADA
   const [fuelBusy, setFuelBusy] = useState(false)
   const busy = record.payments.some((p) => p.status === 'signing')
 
@@ -785,7 +800,7 @@ function Open({
           ? 'cosign'
           : 'ok'
   const payLabel = payeeMode === 'supplier' ? 'console.supplier' : 'console.custom'
-  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 6n * ADA)
+  const canSend = !busy && !!amountL && payeeOk && !(agentLovelace !== null && agentLovelace < 4n * ADA)
 
   const [depAmt, setDepAmt] = useState('20')
   const [depBusy, setDepBusy] = useState(false)
@@ -946,6 +961,25 @@ function Open({
                 {t('open.address')} <AddrLink address={scripts.accountAddress} />
               </p>
             )}
+            {scripts && (
+              <div className="for-agent">
+                <p className="hint">
+                  <strong>{t('export.title')}</strong> {t('export.d')}
+                </p>
+                <div className="for-agent-actions">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => download(`huar-${serial}.json`, agentAccountFile(record, scripts, serial))}
+                  >
+                    {t('export.file')}
+                  </button>
+                  <span className="hint">
+                    {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -1062,7 +1096,7 @@ function Open({
                 disabled={fuelBusy}
                 onClick={async () => {
                   setFuelBusy(true)
-                  await onFuel(10n * ADA)
+                  await onFuel(5n * ADA)
                   setFuelBusy(false)
                 }}
               >

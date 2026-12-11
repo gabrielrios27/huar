@@ -1203,3 +1203,26 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- the agent outside the browser ---------- */
+
+.for-agent {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--hair-2);
+}
+
+.for-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.for-agent-actions .hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}

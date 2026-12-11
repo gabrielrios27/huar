@@ -33,8 +33,13 @@ build-frontend:
     @echo '{{BOLD + CYAN}}▶ frontend · building · React + MeshJS{{NORMAL}}'
     @just -f frontend/Justfile build
 
-# Run the Huar dApp on http://localhost:5173 against Preprod.
-frontend:
+test-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · testing · React + MeshJS{{NORMAL}}'
+    @just -f frontend/Justfile test
+
+# Run the Huar dApp on http://localhost:5173 against Preprod. It builds the
+# blueprint first: the app reads Huar's own rules from it.
+frontend: build-on-chain
     @just -f frontend/Justfile dev
 
 # --- Devnet (Yaci DevKit) ---
@@ -49,7 +54,7 @@ build: build-on-chain build-off-chain build-frontend
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:

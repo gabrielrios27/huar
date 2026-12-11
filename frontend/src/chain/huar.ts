@@ -31,13 +31,17 @@ import {
 
 import { cosignAboveScript, payeeAllowListScript, paymentCredential } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
+import { attributeRefusal, capAfter, shortError } from './rules'
+export { capAfter, shortError }
 import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
 import type { OwnerWallet } from './wallet'
 
 export const ADA = 1_000_000n
 export const ACCOUNT_TOKEN_NAME = '4855415241434354' // "HUARACCT"
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000
-export const AGENT_FUEL = 12n * ADA // pays the agent's fees and collateral
+// Pays the agent's fees (about 0.7 ADA a payment) and its collateral, which the
+// builder takes from a lovelace-only UTxO with a collateral return.
+export const AGENT_FUEL = 8n * ADA
 
 const builder = new TxBuilder({ network: NETWORK, provider })
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -99,6 +103,22 @@ export async function waitForWallet(owner: OwnerWallet, txHash: string, timeoutM
     }
     await wait(3000)
   }
+}
+
+/**
+ * The library mints the account output with a fixed 1.5 ADA. With four rules
+ * in its datum the ledger asks for about 1.66 ADA, so we raise it.
+ */
+const ACCOUNT_MIN_LOVELACE = 2n * ADA
+
+function withAccountLovelace(parts: PartEntry[], lovelace: bigint): PartEntry[] {
+  return parts.map((p): PartEntry => {
+    if (Array.isArray(p)) return withAccountLovelace(p as PartEntry[], lovelace) as unknown as PartEntry
+    const o = p as unknown as { kind?: string; label?: string; output?: { amount: { coin: bigint } } }
+    if (o.kind !== 'output' || o.label !== 'wallet' || !o.output) return p
+    const coin = o.output.amount.coin < lovelace ? lovelace : o.output.amount.coin
+    return { ...o, output: { ...o.output, amount: { ...o.output.amount, coin } } } as unknown as PartEntry
+  })
 }
 
 // ---------- the scripts of one account ----------
@@ -248,15 +268,18 @@ export async function createAccount(
     if (!seedUtxo) seedUtxo = pickSeed(await provider.fetchAddressUTxOs(owner.address), r.settingsSeed)
     r = { ...r, accountSeed: refOf(seedUtxo) }
     const s = deriveScripts(r, agent.keyHash)
-    const parts = walletMintParts({
-      script: s.account,
-      walletTokenName: ACCOUNT_TOKEN_NAME,
-      seedUtxo,
-      datum: s.datumWith(0, 0),
-      admin: s.owner,
-      registerScripts: s.rules,
-      networkId: NETWORK_ID,
-    })
+    const parts = withAccountLovelace(
+      walletMintParts({
+        script: s.account,
+        walletTokenName: ACCOUNT_TOKEN_NAME,
+        seedUtxo,
+        datum: s.datumWith(0, 0),
+        admin: s.owner,
+        registerScripts: s.rules,
+        networkId: NETWORK_ID,
+      }),
+      ACCOUNT_MIN_LOVELACE,
+    )
     const res = await run(parts, owner.api, (h) => progress('mint', 'confirm', h))
     r = { ...r, steps: { ...r.steps, mint: res.hash } }
     save(r)
@@ -326,14 +349,6 @@ export type PayOutcome =
   | { ok: true; hash: string; period: number; accSpend: bigint }
   | { ok: false; rule: RefusalRule; reason?: string; after?: bigint }
 
-/** What the cap rule will hold after paying `lovelace` now, from a cap state. */
-export function capAfter(state: { period: number; accSpend: bigint }, periodMs: number, lovelace: bigint, now = Date.now()) {
-  const from = now - 60_000
-  const period = (Math.floor(from / periodMs) + 1) * periodMs
-  const spentBefore = state.period === period ? state.accSpend : 0n
-  return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
-}
-
 export async function agentPay(
   r: AccountRecord,
   payee: string,
@@ -376,14 +391,8 @@ export async function agentPay(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
-    const overCap = w.accSpend > BigInt(r.capLovelace)
-    // The evaluator names the script that failed: that is the rule that refused.
-    if (msg.includes(s.capHash)) return { ok: false, rule: 'cap', after: w.accSpend }
-    if (msg.includes(s.feeHash)) return { ok: false, rule: 'fee', reason: shortError(msg) }
-    if (s.payeeHash && msg.includes(s.payeeHash)) return { ok: false, rule: 'payee' }
-    if (s.cosignHash && msg.includes(s.cosignHash)) return { ok: false, rule: 'cosign' }
-    if (overCap && /script evaluation failed/i.test(msg)) return { ok: false, rule: 'cap', after: w.accSpend }
-    return { ok: false, rule: 'ledger', reason: shortError(msg) }
+    const refusal = attributeRefusal(msg, s, w.accSpend > BigInt(r.capLovelace))
+    return { ok: false, ...refusal, ...(refusal.rule === 'cap' ? { after: w.accSpend } : {}) }
   }
   await built.sign() // the agent's key
   if (cosigner) await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
@@ -436,11 +445,6 @@ export function fmtAda(lovelace: bigint, digits = 2): string {
   const frac = (v % ADA).toString().padStart(6, '0').slice(0, digits)
   const w = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
   return `${neg ? '−' : ''}${w}${digits ? '.' + frac : ''}`
-}
-
-export function shortError(msg: string): string {
-  const line = msg.split('\n').find((l) => l.trim()) ?? msg
-  return line.length > 220 ? line.slice(0, 217) + '…' : line
 }
 
 export function newPayment(r: AccountRecord, serialBase: string, payee: string, payeeLabel: string, lovelace: bigint): Payment {

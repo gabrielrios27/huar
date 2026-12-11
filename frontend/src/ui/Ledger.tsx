@@ -7,6 +7,7 @@ const RULE: Record<string, Key> = {
   cap: 'why.cap',
   fee: 'why.fee',
   payee: 'why.payee',
+  fuel: 'why.fuel',
   cosign: 'why.cosign',
   balance: 'why.balance',
   ledger: 'why.ledger',
@@ -57,6 +58,8 @@ export function Ledger({
             const why =
               p.rule === 'cap' && p.after
                 ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
+                : p.rule === 'fuel'
+                  ? t('why.fuel.d')
                 : p.rule === 'payee'
                   ? t('why.payee.d')
                   : p.rule === 'cosign'

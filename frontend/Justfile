@@ -11,8 +11,9 @@ install:
 build: install
     npm run build
 
-# No unit tests yet: the type-check in `build` is the gate.
+# Type-check and bundle, then the unit tests of the rules' arithmetic and the account file.
 test: build
+    npm test
 
 # Serve the app on http://localhost:5173 (Koios is proxied by the dev server).
 dev: install
