@@ -54,6 +54,7 @@ import { stoppersOf } from './chain/rules'
 import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
 import { task } from './chain/activity'
+import { ConnectAgent } from './ui/ConnectAgent'
 import { ActivityDock } from './ui/ActivityDock'
 import { RequestsInbox } from './ui/Requests'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
@@ -1694,6 +1695,12 @@ function Open({
                 </p>
                 <p className="hint">{t('view.linkD')}</p>
                 <div className="for-agent-actions">
+                  <ConnectAgent
+                    serial={serial}
+                    words={record.agentWords}
+                    payments={record.payments}
+                    onDownload={() => download(`huar-${serial}.json`, agentAccountFile(record, { ...scripts, agentAddress }, serial))}
+                  />
                   <button
                     type="button"
                     className="btn ghost small"

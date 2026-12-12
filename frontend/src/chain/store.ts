@@ -27,6 +27,8 @@ export type Payment = {
   memo?: string
   /** Paid above the co-sign amount on a mandate the owner signed beforehand. */
   byMandate?: boolean
+  /** Read back from the chain: sent from outside this browser (the agent on its own, or before a restore). */
+  fromChain?: boolean
 }
 
 export type AccountRecord = {
