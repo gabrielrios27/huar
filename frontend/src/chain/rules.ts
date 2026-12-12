@@ -43,7 +43,7 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
   if (s.winHash && msg.includes(s.winHash)) return { rule: 'window' }
-  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'cap' }
+  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'tokencap' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   // A script refused it, but none we can name: the ledger's rules.
   if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }

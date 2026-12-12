@@ -29,7 +29,8 @@ export function TokenPanel({
   disabled: boolean
   labelOf: (label: string) => string
   onFaucet: () => Promise<void>
-  onDeposit: (units: bigint) => Promise<void>
+  /** Resolves true once deposited. */
+  onDeposit: (units: bigint) => Promise<boolean>
   onPay: (payee: string, label: string, units: bigint, memo: string) => Promise<void>
 }) {
   const { t } = useI18n()
@@ -89,7 +90,8 @@ export function TokenPanel({
         className="mandate-form token-row"
         onSubmit={(e) => {
           e.preventDefault()
-          if (depU) void run('deposit', () => onDeposit(depU))
+          // Deposited: the field empties, so it does not read as short of what just went in.
+          if (depU) void run('deposit', async () => void ((await onDeposit(depU)) && setDep('')))
         }}
       >
         <label>

@@ -2,7 +2,7 @@ import type { SignedMandate } from './signedMandate'
 
 export type Ref = { txHash: string; outputIndex: number }
 
-export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'window' | 'balance' | 'fuel' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'tokencap' | 'fee' | 'payee' | 'cosign' | 'window' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
@@ -20,6 +20,8 @@ export type Payment = {
   reason?: string
   /** For a cap refusal: what the week would have reached. */
   after?: string
+  /** A payment in the account's token: the units, and the token's cap for the week. */
+  token?: { units: string; ticker: string; decimals: number; cap: string }
   txHash?: string
   /** The owner co-signed it. */
   cosigned?: boolean
