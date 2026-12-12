@@ -1,0 +1,29 @@
+{
+  "name": "huar-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An MCP server that lets an AI agent pay from a Huar account, inside the rules the chain enforces",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "bundle-blueprint": "node scripts/bundle-blueprint.mjs",
+    "prebuild": "npm run bundle-blueprint",
+    "build": "tsc",
+    "pretest": "npm run bundle-blueprint",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@contracts-library/meshjs": "0.2.0",
+    "@meshsdk/core": "2.0.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "dotenv": "^16.4.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.0.0",
+    "vitest": "^2.0.0"
+  }
+}
