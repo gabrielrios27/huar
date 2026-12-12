@@ -30,15 +30,19 @@ jobs:
       - uses: extractions/setup-just@v2
 
       - name: Install Aiken (version pinned in on-chain/aiken.toml)
-        # aikup asks the GitHub API for the release; unauthenticated, the shared
-        # runner IPs hit the rate limit now and then.
+        # Straight from the release's download URL, checked against its published
+        # SHA-256: aikup asks the GitHub API first, and on shared runners that
+        # call hits the unauthenticated rate limit now and then.
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AIKEN: v1.1.24
+          SHA256: c378acccdaf9533f3375ea623c948d3dcb21f7e8c5ecbb741162c53653470b13
         run: |
-          npm install -g @aiken-lang/aikup
-          for i in 1 2 3; do aikup install v1.1.24 && break; sleep 20; done
-          test -x "$HOME/.aiken/bin/aiken"
+          f=aiken-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 -o "$f.tar.gz" "https://github.com/aiken-lang/aiken/releases/download/$AIKEN/$f.tar.gz"
+          echo "$SHA256  $f.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.aiken/bin"
+          tar xzf "$f.tar.gz" -C "$HOME/.aiken/bin" --strip-components=1 "$f/aiken"
+          "$HOME/.aiken/bin/aiken" --version
           echo "$HOME/.aiken/bin" >> "$GITHUB_PATH"
 
       - name: Install Yaci DevKit
