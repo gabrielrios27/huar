@@ -2151,6 +2151,8 @@ button.account-chip:focus-visible {
 }
 .report-n {
   opacity: 0.7;
+}
+
 /* The rejection watch: refusals piling up, and a way to stop everything. */
 .watch {
   margin: 1.25rem 0;
