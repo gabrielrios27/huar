@@ -41,7 +41,9 @@ import {
   shortError,
   WEEK_MS,
   wordsMatchAgent,
+  payPlan,
 } from './chain/huar'
+import { activePlan, allowedAccounts, type PlanId, type PlanPayment, readPlanPayments } from './chain/subscription'
 import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { viewFragment } from './chain/viewLink'
 import { freshIds, notify, notifyAsk, titleWith } from './chain/notify'
@@ -65,6 +67,7 @@ import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
 import { MonthReport } from './ui/MonthReport'
+import { Plans, type PlansWhy, ProLocked } from './ui/Plans'
 import { WINDOWS, windowKey } from './ui/pace'
 import { WeekChart } from './ui/WeekChart'
 import { flowBetween } from './ui/flow'
@@ -264,6 +267,22 @@ export default function App() {
 
   // Several accounts: the one in view, and the others parked in this browser.
   const [parked, setParked] = useState<Parked[]>([])
+  // The owner's plan, read from its payments on chain.
+  const [planRead, setPlanRead] = useState<{ owner: string; paid: PlanPayment[] } | null>(null)
+  const [plansWhy, setPlansWhy] = useState<PlansWhy | 'open'>(null)
+  const [planPaying, setPlanPaying] = useState(false)
+  const [planError, setPlanError] = useState<string | null>(null)
+  const [planNotice, setPlanNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!owner) return
+    let live = true
+    readPlanPayments(owner.keyHash)
+      .then((paid) => live && setPlanRead({ owner: owner.keyHash, paid }))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [owner])
 
   const persist = useCallback((r: AccountRecord) => {
     // Refused when another tab holds a newer account: show that one instead.
@@ -777,6 +796,39 @@ export default function App() {
         ? 'closed'
         : 'open'
 
+  const planPaid = owner && planRead?.owner === owner.keyHash ? planRead.paid : []
+  const plan = activePlan(planPaid, now)
+  const held = parked.length + (view === 'open' && serialNow ? 1 : 0)
+  const openPlans = (why: PlansWhy) => {
+    setPlanError(null)
+    setPlansWhy(why ?? 'open')
+  }
+
+  async function payPlanNow(p: PlanId, accounts: number, period: string) {
+    if (!owner) return
+    setPlanPaying(true)
+    setPlanError(null)
+    try {
+      const hash = await payPlan(owner, p, accounts, period, () => undefined)
+      // The indexer lists the payment a little after the block holds it.
+      for (let i = 0; i < 20; i++) {
+        const got = await readPlanPayments(owner.keyHash).catch(() => null)
+        if (got) setPlanRead({ owner: owner.keyHash, paid: got })
+        if (got?.some((x) => x.txHash === hash)) {
+          setPlansWhy(null)
+          setPlanNotice(hash)
+          return
+        }
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+      setPlanError(t('plans.slow'))
+    } catch (e) {
+      setPlanError(friendly(e, t))
+    } finally {
+      setPlanPaying(false)
+    }
+  }
+
   return (
     <div className="shell" data-view={view}>
       <header className="topbar">
@@ -807,6 +859,14 @@ export default function App() {
           <div className="who">
             {owner.icon && <img src={owner.icon} alt="" width={20} height={20} />}
             <span className="who-addr">{short(owner.address, 10, 5)}</span>
+            <button type="button" className={`plan-chip ${plan ? 'is-paid' : ''}`} onClick={() => openPlans(null)}>
+              {plan
+                ? t('plans.chip.active', {
+                    plan: t(`plans.${plan.plan}` as Key),
+                    d: new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(plan.until),
+                  })
+                : t('plans.chip.free')}
+            </button>
             {ownerLovelace !== null && <span className="muted who-bal">{fmtAda(ownerLovelace, 0)} ADA</span>}
             <button type="button" className="btn ghost small" onClick={disconnect}>
               {t('top.disconnect')}
@@ -821,6 +881,16 @@ export default function App() {
         <div className="alert" role="alert">
           <b>{t('alert.title')}</b> {error}
           <button type="button" className="alert-x" onClick={() => setError(null)} aria-label={t('alert.dismiss')}>
+            ×
+          </button>
+        </div>
+      )}
+
+      {planNotice && plan && (
+        <div className="alert alert-ok" role="status">
+          <b>{t('plans.paid', { plan: t(`plans.${plan.plan}` as Key), d: new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(plan.until) })}</b>{' '}
+          <TxLink hash={planNotice} />
+          <button type="button" className="alert-x" onClick={() => setPlanNotice(null)} aria-label={t('alert.dismiss')}>
             ×
           </button>
         </div>
@@ -851,7 +921,7 @@ export default function App() {
             </button>
           ))}
           {view === 'open' && (
-            <button type="button" className="account-chip is-new" disabled={sending || creating || !serialNow} onClick={() => switchTo(null)}>
+            <button type="button" className="account-chip is-new" disabled={sending || creating || !serialNow} onClick={() => (held >= allowedAccounts(plan) ? openPlans('accounts') : switchTo(null))}>
               {t('accounts.new')}
             </button>
           )}
@@ -908,11 +978,26 @@ export default function App() {
             onAsk={askOwner}
             onApprove={approveRequest}
             onDecline={declineRequest}
+            pro={plan !== null}
+            onPlans={() => openPlans('report')}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
       </main>
       <ActivityDock wallet={owner?.name ?? 'Lace'} />
+      {owner && (
+        <Plans
+          open={plansWhy !== null}
+          why={plansWhy === 'open' ? null : plansWhy}
+          onClose={() => setPlansWhy(null)}
+          paid={planPaid}
+          now={now}
+          held={held}
+          paying={planPaying}
+          error={planError}
+          onPay={payPlanNow}
+        />
+      )}
 
       <footer className="foot">
         <span>{t('foot.built')}</span>
@@ -1330,6 +1415,8 @@ function Open({
   onAsk,
   onApprove,
   onDecline,
+  pro,
+  onPlans,
 }: {
   record: AccountRecord
   now: number
@@ -1364,6 +1451,9 @@ function Open({
   onAsk: (payee: string, amount: bigint, memo: string, why: string) => Promise<boolean>
   onApprove: (q: ApprovalRequest, label: string) => Promise<void>
   onDecline: (id: string) => void
+  /** A plan is active: its features are on. */
+  pro: boolean
+  onPlans: () => void
 }) {
   const { t, lang } = useI18n()
   const cap = BigInt(record.capLovelace)
@@ -1993,7 +2083,11 @@ function Open({
         chart={
           <>
             <WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />
-            <MonthReport payments={record.payments} serial={serial} labelOf={labelOf} />
+            {pro ? (
+              <MonthReport payments={record.payments} serial={serial} labelOf={labelOf} />
+            ) : (
+              <ProLocked title={t('report.title')} body={t('report.pro')} onPlans={onPlans} />
+            )}
           </>
         }
       />

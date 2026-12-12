@@ -6,9 +6,10 @@ import { koiosPost } from './koios'
 import type { Payment } from './store'
 
 export type ChainTxo = {
-  payment_addr: { bech32: string }
+  /** `cred`: the payment credential's hash (a key hash for a wallet). */
+  payment_addr: { bech32: string; cred?: string }
   value: string
-  asset_list?: { policy_id: string; asset_name: string }[] | null
+  asset_list?: { policy_id: string; asset_name: string; quantity?: string }[] | null
 }
 export type ChainTx = {
   tx_hash: string
