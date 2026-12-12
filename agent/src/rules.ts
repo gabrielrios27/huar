@@ -15,7 +15,7 @@ export function capAfter(state: CapState, periodMs: number, lovelace: bigint, no
   return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
 }
 
-export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'window' | 'frozen' | 'balance' | 'fuel' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'tokencap' | 'fee' | 'payee' | 'cosign' | 'window' | 'frozen' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
 export type RuleHashes = {
   capHash: string
@@ -41,7 +41,7 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
   if (s.winHash && msg.includes(s.winHash)) return { rule: 'window' }
-  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'cap' }
+  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'tokencap' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }
   return { rule: 'notsent', reason: shortError(msg) }

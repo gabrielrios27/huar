@@ -70,6 +70,8 @@ export type Refusal = {
   payee: string
   lovelace: bigint
   at: number
+  /** For the token cap: the token, and its cap for the period. */
+  token?: { ticker: string; decimals: number; cap: bigint }
 }
 
 export type PayResult = { ok: true; hash: string; confirmed: boolean; spentThisPeriod: bigint; usedMandate: boolean } | ({ ok: false } & Refusal)
@@ -188,7 +190,8 @@ export class Agent {
     if (units > 0n && (!t || unitsOf(accountUtxo.output.amount, unit) < units)) return this.refuse({ rule: 'balance', payee, lovelace })
     const tk = readTokenState(accountUtxo, s.tokenCapHash)
     const tokenAfter = { period: w.period, accSpend: (tk.period === w.period ? tk.accSpend : 0n) + units }
-    if (t && tokenAfter.accSpend > BigInt(t.cap)) return this.refuse({ rule: 'cap', payee, lovelace, after: tokenAfter.accSpend })
+    const tokenInfo = t ? { ticker: t.ticker, decimals: t.decimals, cap: BigInt(t.cap) } : undefined
+    if (t && tokenAfter.accSpend > BigInt(t.cap)) return this.refuse({ rule: 'tokencap', payee, lovelace, after: tokenAfter.accSpend, token: tokenInfo })
     // One payment per window: the range starts a full window after the last one ended.
     const lastUpper = readWindowState(accountUtxo, s.winHash)
     const nextAt = f.windowMs && lastUpper ? lastUpper + f.windowMs : 0
@@ -234,7 +237,12 @@ export class Agent {
       const msg = err instanceof Error ? err.message : String(err)
       console.error('[huar-agent] payment refused while building:', msg.slice(0, 400))
       const r = attributeRefusal(msg, s, w.accSpend > BigInt(f.capLovelace))
-      return this.refuse({ ...r, payee, lovelace, ...(r.rule === 'cap' ? { after: w.accSpend } : {}) })
+      return this.refuse({
+        ...r,
+        payee,
+        lovelace,
+        ...(r.rule === 'cap' ? { after: w.accSpend } : r.rule === 'tokencap' ? { after: tokenAfter.accSpend, token: tokenInfo } : {}),
+      })
     }
     await built.sign()
     try {

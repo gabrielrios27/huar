@@ -60,6 +60,8 @@ export function refusalText(r: Refusal, ctx: { cap: bigint; cosignAbove: bigint 
   switch (r.rule) {
     case 'cap':
       return `${what} by the chain's ${capLabel} rule: it would take this period's spending to ${r.after != null ? ada(r.after) : 'more than'} of ${ada(ctx.cap)}. Nothing was sent. Pay less, or wait for the next period.`
+    case 'tokencap':
+      return `${what} by the chain's token cap rule (token_cap): it would take this period's ${r.token?.ticker ?? 'token'} spending to ${r.after != null && r.token ? fmtUnits(r.after, r.token.decimals) : 'more than'} of ${r.token ? `${fmtUnits(r.token.cap, r.token.decimals)} ${r.token.ticker}` : 'its cap'}. Nothing was sent. Pay less, or wait for the next period.`
     case 'payee':
       return `${what} by the chain's approved-payee rule: the account may only pay the addresses the owner approved. Nothing was sent. The approved-payee list is fixed when the account is issued; to pay a new address, the owner has to issue a new account in the Huar app.`
     case 'cosign':

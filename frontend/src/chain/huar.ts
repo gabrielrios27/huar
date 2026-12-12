@@ -300,6 +300,17 @@ export function shelfBatches(ps: PlutusScript[], room = 14_500): PlutusScript[][
   return groups.map((g) => g.ps)
 }
 
+/**
+ * How many signatures issuing this account takes: the rulebook, the account,
+ * and one per shelf transaction. The scripts' sizes do not depend on the
+ * seeds or the agent, so placeholders stand in for them before issuing.
+ */
+export function signaturesToIssue(r: AccountRecord): number {
+  const seed = { txHash: '00'.repeat(32), outputIndex: 0 }
+  const s = deriveScripts({ ...r, settingsSeed: r.settingsSeed ?? seed, accountSeed: r.accountSeed ?? seed }, '00'.repeat(28))
+  return 2 + shelfBatches(shelved(s)).length
+}
+
 /** The rules of an account that go on the shelf. */
 const shelved = (s: AccountScripts): PlutusScript[] =>
   s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash, s.tokenCapHash].includes(hashOf(p)))
@@ -892,7 +903,7 @@ export function rulesMatchChain(s: AccountScripts, u: UTxO): boolean {
   const onChain = datumRuleHashes(u)
   if (!onChain) return false
   const fee = onChain.includes(s.feeStopHash) ? s.feeStopHash : s.feeHash
-  const ours = [s.capHash, fee, s.payeeHash, s.cosignHash, s.winHash].filter((h): h is string => !!h)
+  const ours = [s.capHash, fee, s.payeeHash, s.cosignHash, s.winHash, s.tokenCapHash].filter((h): h is string => !!h)
   return ours.length === onChain.length && ours.every((h) => onChain.includes(h))
 }
 
@@ -1100,7 +1111,11 @@ export async function agentPay(
     const tx = (err as { details?: { tx?: string } })?.details?.tx
     if (tx) (globalThis as { huarRefusedTx?: string }).huarRefusedTx = tx
     const refusal = attributeRefusal(msg, s, w.accSpend > BigInt(r.capLovelace))
-    return { ok: false, ...refusal, ...(refusal.rule === 'cap' ? { after: w.accSpend } : {}) }
+    return {
+      ok: false,
+      ...refusal,
+      ...(refusal.rule === 'cap' ? { after: w.accSpend } : refusal.rule === 'tokencap' ? { after: tokenAfter.accSpend } : {}),
+    }
   }
   await built.sign() // the agent's key
   if (cosigner) {

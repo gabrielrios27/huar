@@ -43,10 +43,10 @@ import {
   wordsMatchAgent,
   payPlan,
   mintTestToken,
+  signaturesToIssue,
   readTokenState,
   tokenOf,
 } from './chain/huar'
-import type { Asset } from '@meshsdk/core'
 import { fmtUnits, toUnits, TUSD } from './chain/token'
 import { TokenPanel } from './ui/TokenPanel'
 import { activePlan, allowedAccounts, type PlanId, type PlanPayment, readPlanPayments } from './chain/subscription'
@@ -197,6 +197,8 @@ function friendly(e: unknown, t: T): string {
   if (msg in CODES) return t(CODES[msg])
   if (/user.?declin|declined|UserDeclined|canceled by user|cancelled by user|user rejected/i.test(msg)) return t('err.declined')
   if (/insufficient|not enough|UTxO Balance/i.test(msg)) return t('err.funds')
+  // Lace was locked, or already had a window of its own open.
+  if (/could not display its confirmation prompt/i.test(msg)) return t('err.noPrompt')
   return shortError(msg)
 }
 
@@ -373,7 +375,8 @@ export default function App() {
         if (r.token) {
           setAccountUnits(u ? tokenOf(u.output.amount, r) : 0n)
           if (u) setTokenSpent(readTokenState(u, sc.tokenCapHash))
-          if (o) setOwnerUnits(tokenOf((await o.mesh.getBalance().catch(() => [])) as Asset[], r))
+          // From the chain, not the wallet: Lace lists a fresh mint minutes late.
+          if (o) setOwnerUnits(tokenOf((await provider.fetchAddressUTxOs(o.address).catch(() => [])).flatMap((x) => x.output.amount), r))
         }
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
@@ -492,7 +495,7 @@ export default function App() {
     persist(r)
     try {
       const fresh = r
-      r = await task('task.issue', resumable ? null : 3, () =>
+      r = await task('task.issue', resumable ? null : signaturesToIssue(r), () =>
         createAccount(fresh, owner, persist, (raw, phase, hash) => {
           // A separate deposit (an older account resumed) shows as part of the account step.
           const step: Step = raw === 'deposit' ? 'mint' : raw
@@ -536,7 +539,8 @@ export default function App() {
     units = 0n,
   ) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
-    const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
+    const tk = units > 0n && record.token ? { token: { units: units.toString(), ticker: record.token.ticker, decimals: record.token.decimals, cap: record.token.cap } } : {}
+    const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}), ...tk }
     let r: AccountRecord = { ...record, payments: [...record.payments, p] }
     persist(r)
     const update = (patch: Partial<Payment>) => {
@@ -1219,6 +1223,32 @@ function Issue({
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const draftLike = draftOk ? lookalikeOf(draft, approved) : null
   const rulesCount = (ours ? 4 : 2) + (win ? 1 : 0) + (tusd ? 1 : 0) + 1
+  // The rules' sizes decide whether the shelf takes one transaction or two.
+  const sigs = useMemo(() => {
+    try {
+      return signaturesToIssue({
+        ownerKeyHash: owner.keyHash,
+        agentWords: [],
+        capLovelace: String(capL ?? ADA),
+        maxFeeLovelace: String(feeL ?? ADA),
+        depositLovelace: '0',
+        periodMs: WEEK_MS,
+        ...(approved.length ? { approved } : {}),
+        ...(ours && cosL !== null ? { cosignLovelace: cosL.toString() } : {}),
+        ...(win ? { windowMs: win } : {}),
+        depositAssets: canToken && tusd ? [[TUSD.policy, [TUSD.name]]] : [],
+        ...(canToken && tusd ? { token: { policy: TUSD.policy, name: TUSD.name, ticker: TUSD.ticker, decimals: TUSD.decimals, cap: String(tusdCapU ?? 1n) } } : {}),
+        steps: {},
+        status: 'draft',
+        period: 0,
+        accSpend: '0',
+        payments: [],
+        createdAt: 0,
+      })
+    } catch {
+      return 3
+    }
+  }, [owner.keyHash, capL, feeL, approved, ours, cosL, win, canToken, tusd, tusdCapU])
   const capBad = !capL || capL < ADA
   const depBad = !depL || depL < 5n * ADA
   const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
@@ -1412,7 +1442,7 @@ function Issue({
                 )}
               </div>
             )}
-            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, sigs: t(canToken && tusd && win ? 'issue.sigs.4' : 'issue.sigs.3'), fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, sigs: t(sigs > 3 ? 'issue.sigs.4' : 'issue.sigs.3'), fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
             {low && (
               <p className="error-text">
                 {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}
@@ -2276,7 +2306,11 @@ function LastResult({ payments, labelOf }: { payments: Payment[]; labelOf: (l: s
       {state === 'paid' && (
         <>
           <p>
-            <b>{t('result.paid', { x: fmtAda(BigInt(last.lovelace)), to: labelOf(last.payeeLabel) })}</b>
+            <b>
+              {last.token
+                ? t('result.paid.token', { x: fmtUnits(BigInt(last.token.units), last.token.decimals), tk: last.token.ticker, to: labelOf(last.payeeLabel) })
+                : t('result.paid', { x: fmtAda(BigInt(last.lovelace)), to: labelOf(last.payeeLabel) })}
+            </b>
           </p>
           <p className="muted">{t('result.paid.d')}</p>
         </>
