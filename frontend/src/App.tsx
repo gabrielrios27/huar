@@ -1145,9 +1145,6 @@ function Specimen({
             <p className="hint">{t('hero.foot')}</p>
           </div>
         </div>
-        <span className="overprint" aria-hidden="true">
-          {t('specimen')}
-        </span>
       </section>
       <Ledger payments={demo} cap={20n * ADA} specimen />
     </>
