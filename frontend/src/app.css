@@ -2369,7 +2369,12 @@ button.account-chip:focus-visible {
 /* ============================================================
    Plans: what a month of Pro or Business adds, paid on chain
    ============================================================ */
+.who-bal {
+  white-space: nowrap;
+}
+
 .plan-chip {
+  white-space: nowrap;
   padding: 0.15rem 0.55rem;
   border: 1px solid var(--hair-2);
   border-radius: 999px;
