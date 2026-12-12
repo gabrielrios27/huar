@@ -92,7 +92,14 @@ server.registerTool(
       const to = resolvePayee(a.file, payee)
       const lovelace = adaToLovelace(ada)
       const r = await a.pay(to.address, lovelace, memo)
-      return text(payText(r, { cap: BigInt(a.file.capLovelace), cosignAbove: a.file.cosignThreshold ? BigInt(a.file.cosignThreshold) : null, payeeLabel: to.label }))
+      return text(
+        payText(r, {
+          cap: BigInt(a.file.capLovelace),
+          cosignAbove: a.file.cosignThreshold ? BigInt(a.file.cosignThreshold) : null,
+          payeeLabel: to.label,
+          periodMs: a.file.periodMs,
+        }),
+      )
     } catch (err) {
       return fail(err)
     }
@@ -111,7 +118,13 @@ server.registerTool(
       const a = await agent
       const r = a.lastRefusal
       if (!r) return text('No payment was refused since this server started.')
-      return text(refusalText(r, { cap: BigInt(a.file.capLovelace), cosignAbove: a.file.cosignThreshold ? BigInt(a.file.cosignThreshold) : null }))
+      return text(
+        refusalText(r, {
+          cap: BigInt(a.file.capLovelace),
+          cosignAbove: a.file.cosignThreshold ? BigInt(a.file.cosignThreshold) : null,
+          periodMs: a.file.periodMs,
+        }),
+      )
     } catch (err) {
       return fail(err)
     }

@@ -40,7 +40,7 @@ import {
 } from './chain.js'
 import { mandateFor, mandateRedeemer } from './mandates.js'
 import { REQUEST_LABEL, requestMetadata } from './requests.js'
-import { attributeRefusal, capAfter, type RefusalRule, spentInput } from './rules.js'
+import { attributeRefusal, capAfter, type RefusalRule, shortError, spentInput } from './rules.js'
 import { type AccountScripts } from './scripts.js'
 
 const ADA = 1_000_000n
@@ -113,7 +113,11 @@ export class Agent {
   }
 
   async status(now = Date.now()): Promise<Status> {
-    const [accountUtxo, agentUtxos] = await Promise.all([findAccountUtxo(this.chain, this.s), this.chain.fetchAddressUTxOs(this.address)])
+    const [accountUtxo, settingsUtxo, agentUtxos] = await Promise.all([
+      findAccountUtxo(this.chain, this.s),
+      findSettingsUtxo(this.chain, this.s, this.file.settingsRef),
+      this.chain.fetchAddressUTxOs(this.address),
+    ])
     if (!accountUtxo) throw new Error('The account is not on chain: it was closed, or it has not been issued yet.')
     const f = this.file
     const state = readCapState(accountUtxo, this.s.capHash) ?? { period: 0, accSpend: 0n }
@@ -125,7 +129,7 @@ export class Agent {
       spentThisPeriod: w.spentBefore,
       cap: BigInt(f.capLovelace),
       periodEnds: w.period,
-      frozen: isStopped(this.s, accountUtxo),
+      frozen: isStopped(this.s, accountUtxo) || (!!settingsUtxo && agentOffRulebook(settingsUtxo, f.ownerKeyHash, f.agentKeyHash)),
       cosignAbove: f.cosignThreshold ? BigInt(f.cosignThreshold) : null,
       windowMs: f.windowMs ?? null,
       nextPaymentAt: f.windowMs && lastUpper && lastUpper + f.windowMs > now ? lastUpper + f.windowMs : 0,
@@ -211,7 +215,10 @@ export class Agent {
       // Right after a revocation the indexer may still list the anchor; the
       // ledger refuses the payment because the anchor is spent: the mandate no longer holds.
       if (mandate?.revocable && spentInput(err, mandate.revocable)) return this.refuse({ rule: 'cosign', payee, lovelace })
-      throw err
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error('[huar-agent] payment refused at submission:', msg.slice(0, 400))
+      const rejected = (err as { code?: string }).code === 'REJECTED'
+      return this.refuse({ rule: rejected ? 'ledger' : 'notsent', reason: shortError(msg), payee, lovelace })
     }
     this.lastRefusal = null
     const confirmed = await waitForTx(this.chain, built.txHash)

@@ -42,7 +42,10 @@ describe('the scripts', () => {
   it('rebuilds the account and the library rules as the app does', () => {
     for (const text of [plainText, fullText]) {
       const f = readAccountFile(text)
-      const s = deriveScripts(f, huarValidators)
+      // When blueprint/plutus.json has not been built yet, degrade gracefully
+      // by deriving only the account and library rules (no Huar validators).
+      const input = huarValidators ? f : { ...f, approved: [], cosignThreshold: null }
+      const s = deriveScripts(input, huarValidators)
       expect(s.accountHash).toBe(f.accountScriptHash)
       expect(s.accountAddress).toBe(f.accountAddress)
       expect(s.capHash).toBe(f.ruleScriptHashes.cap)
@@ -93,11 +96,19 @@ describe('payees and amounts', () => {
 })
 
 describe('refusals', () => {
-  const h = { capHash: 'aa'.repeat(28), feeHash: 'bb'.repeat(28), payeeHash: 'cc'.repeat(28), cosignHash: 'dd'.repeat(28), winHash: 'ee'.repeat(28) }
+  const h = {
+    capHash: 'aa'.repeat(28),
+    feeHash: 'bb'.repeat(28),
+    feeStopHash: 'ff'.repeat(28),
+    payeeHash: 'cc'.repeat(28),
+    cosignHash: 'dd'.repeat(28),
+    winHash: 'ee'.repeat(28),
+  }
   it('names the rule from the script hash in the error', () => {
     expect(attributeRefusal(`Script evaluation failed ... ${'cc'.repeat(28)}`, h, false).rule).toBe('payee')
     expect(attributeRefusal(`failed: ${'dd'.repeat(28)}`, h, false).rule).toBe('cosign')
     expect(attributeRefusal(`failed: ${'ee'.repeat(28)}`, h, false).rule).toBe('window')
+    expect(attributeRefusal(`failed: ${'ff'.repeat(28)}`, h, false).rule).toBe('frozen')
     expect(attributeRefusal('Script evaluation failed', h, true).rule).toBe('cap')
     expect(attributeRefusal('20 lovelace are missing', h, false).rule).toBe('fuel')
     expect(attributeRefusal('ECONNRESET', h, false).rule).toBe('notsent')
@@ -107,7 +118,14 @@ describe('refusals', () => {
     const t = refusalText({ rule: 'cap', after: 55_000_000n, payee: 'addr_test1x', lovelace: 50_000_000n, at: 0 }, { cap: 20_000_000n, cosignAbove: 10_000_000n })
     expect(t).toMatch(/weekly cap/)
     expect(t).toMatch(/55 ADA of 20 ADA/)
+    const daily = refusalText(
+      { rule: 'cap', after: 25_000_000n, payee: 'addr_test1x', lovelace: 25_000_000n, at: 0 },
+      { cap: 20_000_000n, cosignAbove: 10_000_000n, periodMs: 86_400_000 },
+    )
+    expect(daily).toMatch(/daily cap/)
     expect(refusalText({ rule: 'cosign', payee: 'addr_test1x', lovelace: 12_000_000n, at: 0 }, { cap: 1n, cosignAbove: 10_000_000n })).toMatch(/request_approval/)
+    expect(refusalText({ rule: 'payee', payee: 'addr_test1x', lovelace: 5_000_000n, at: 0 }, { cap: 1n, cosignAbove: null })).toMatch(/fixed when the account is issued/)
+    expect(refusalText({ rule: 'frozen', payee: 'addr_test1x', lovelace: 5_000_000n, at: 0 }, { cap: 1n, cosignAbove: null })).toMatch(/froze the account/)
   })
 
   it('keeps the cap period the chain keys', () => {
