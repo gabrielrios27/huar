@@ -60,3 +60,19 @@ export function stoppersOf(p: {
     ...(p.cosignAt !== null && p.lovelace > p.cosignAt ? (['cosign'] as const) : []),
   ]
 }
+
+/** Whether the ledger refused a submission because `ref` was already spent (BadInputsUTxO). */
+export function spentInput(err: unknown, ref: { txHash: string; outputIndex: number }): boolean {
+  const seen = new Set<unknown>()
+  const texts: string[] = []
+  for (let e: unknown = err; e && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e)
+    texts.push(e instanceof Error ? e.message : typeof e === 'string' ? e : JSON.stringify(e))
+  }
+  const all = texts.join(' ')
+  if (!all.includes('BadInputsUTxO')) return false
+  const at = all.indexOf(ref.txHash)
+  if (at < 0) return false
+  const ix = /TxIx \{unTxIx = (\d+)\}/.exec(all.slice(at))
+  return !ix || Number(ix[1]) === ref.outputIndex
+}

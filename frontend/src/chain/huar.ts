@@ -49,7 +49,7 @@ import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from '.
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
-import { attributeRefusal, capAfter, shortError } from './rules'
+import { attributeRefusal, capAfter, shortError, spentInput } from './rules'
 export { capAfter, shortError }
 import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
 import { assertSameOwner, type OwnerWallet } from './wallet'
@@ -919,12 +919,24 @@ export async function agentPay(
     phase('sign')
     await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
   }
-  await built.submit()
+  try {
+    await built.submit()
+  } catch (err) {
+    // Right after a revocation the provider may still list the anchor, so the
+    // payment evaluates; the ledger then refuses it because the anchor is gone.
+    // That is the mandate not holding, as cosign_above would have said.
+    if (mandate?.revocable && spentInput(err, mandate.revocable)) {
+      settle()
+      return { ok: false, rule: 'cosign' }
+    }
+    throw err
+  }
   phase('block', built.txHash)
   onSigned(built.txHash)
   await waitForTx(built.txHash).finally(settle)
   return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
 }
+
 
 // ---------- the agent's own ADA (fees and collateral) ----------
 
