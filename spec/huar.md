@@ -19,6 +19,7 @@ the mandate allows:
 | Payments above Y ADA also need the owner's signature | `cosign_above` (**ours**, see §5.2) |
 | The transaction fee is capped | `fee_cap` (contracts-library) |
 | Freeze the account: no payment at all, until thawed | Smart wallet `UpdatePermissions` (contracts-library), by the admin: the `fee_cap` rule is swapped for a `fee_cap` of 1 lovelace, which every transaction exceeds |
+| Optional, chosen at issue: at most one payment per window (10 minutes, an hour or a day) | `spending_window` (contracts-library), with its state (the last payment's validity upper bound) in the wallet datum. Payments, approved ones and those on a mandate included, carry a validity range no wider than the window, rounded to whole seconds so the recorded bound is the one the chain sees |
 | Emergency stop: the owner takes everything back at once | smart wallet `Close` (contracts-library) |
 
 ## 2. Actors
@@ -240,6 +241,7 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | A site asks the owner to `signData` a mandate disguised as something else | The text starts with `Huar mandate v1` and says what it allows; without it the signature is not a mandate |
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
 | Anyone pays while the owner has frozen it (operator alone, on a mandate, or with the owner's signature) | Rejected: the wallet requires every listed spender, and `fee_cap(1)` fails on any real fee; a transaction that leaves it out fails the wallet's own check that every spender is invoked. The freeze takes effect in the block that includes it |
+| The operator pays twice within the window (the account has a pace rule) | Rejected by `spending_window`: the second payment's lower bound is less than a window after the first one's upper bound. The app says when the next payment can go, before building anything |
 | Operator keeps using a mandate the owner revoked | Rejected by `cosign_above`: the anchor it names is spent, so the payment cannot read it |
 | A page has the owner sign a revocable mandate whose anchor the owner cannot spend | Rejected by `cosign_above`: the anchor must sit at the owner's revocation address |
 

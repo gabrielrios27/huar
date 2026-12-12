@@ -2,7 +2,7 @@ import type { SignedMandate } from './signedMandate'
 
 export type Ref = { txHash: string; outputIndex: number }
 
-export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'fuel' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'window' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
@@ -44,6 +44,8 @@ export type AccountRecord = {
   approved?: { address: string; label: string }[]
   /** Above this many lovelace the owner co-signs. Absent without cosign_above. */
   cosignLovelace?: string
+  /** At most one payment per this many ms (spending_window). Absent without it. */
+  windowMs?: number
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref

@@ -18,6 +18,8 @@ import {
   inputAda,
   lovelaceOf,
   readCapState,
+  readWindowState,
+  nextPaymentAt,
   rulesMatchChain,
   signMandate,
   createAnchor,
@@ -60,6 +62,7 @@ import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
+import { WINDOWS, windowKey } from './ui/pace'
 import { WeekChart } from './ui/WeekChart'
 import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
@@ -115,7 +118,7 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
+type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null; windowMs: number }
 
 /** How long a sent payment may take to show on chain before it counts as lost. */
 const SETTLE_MS = 15 * 60_000
@@ -203,6 +206,8 @@ export default function App() {
   const [agentAddress, setAgentAddress] = useState<string>('')
   const [agentKey, setAgentKey] = useState<string>('')
   const [capState, setCapState] = useState<CapState | null>(null)
+  // When the window rule lets the account pay again (0: now, or no window).
+  const [nextAt, setNextAt] = useState(0)
   const [supplier, setSupplier] = useState<string>('')
   const [attacker, setAttacker] = useState<string>('')
   const [rulesDrift, setRulesDrift] = useState(false)
@@ -362,6 +367,8 @@ export default function App() {
           })
         const st = u ? readCapState(u, sc.capHash) : null
         if (st) setCapState(st)
+        // Keep the later of the two: right after a payment the indexer may still show the one before.
+        if (u) setNextAt((cur) => Math.max(cur, nextPaymentAt(r, readWindowState(u, sc.winHash))))
       }
     } catch {
       // the next refresh tries again
@@ -405,7 +412,7 @@ export default function App() {
     setIssueError(null)
   }
 
-  async function issue({ cap, dep, fee, approved, cosign }: IssueTerms) {
+  async function issue({ cap, dep, fee, approved, cosign, windowMs }: IssueTerms) {
     if (!owner) return
     setIssueError(null)
     setCreating(true)
@@ -422,6 +429,7 @@ export default function App() {
             periodMs: WEEK_MS,
             ...(approved.length ? { approved } : {}),
             ...(cosign !== null ? { cosignLovelace: cosign.toString() } : {}),
+            ...(windowMs ? { windowMs } : {}),
             steps: {},
             status: 'draft',
             period: 0,
@@ -489,6 +497,7 @@ export default function App() {
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
+        setNextAt(out.nextAt)
         update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined, byMandate: mandate ? true : undefined })
         if (answers) {
           answered.current.add(answers)
@@ -888,6 +897,7 @@ export default function App() {
             anchor={anchor}
             onRevoke={revokeNow}
             rulebook={rulebook}
+            nextAt={nextAt}
             onFreeze={freezeNow}
             requests={requests}
             canAskNotify={canAsk}
@@ -1030,6 +1040,7 @@ function Issue({
   const feeL = toLovelace(fee)
   const ours = hasMandateScripts()
   const [cos, setCos] = useState(record?.cosignLovelace ? inputAda(BigInt(record.cosignLovelace)) : '10')
+  const [win, setWin] = useState(record?.windowMs ?? 0)
   const cosL = toLovelace(cos)
   const [extra, setExtra] = useState<{ address: string; label: string }[]>(record?.approved?.filter((p) => p.address !== supplier) ?? [])
   const [draft, setDraft] = useState('')
@@ -1042,7 +1053,7 @@ function Issue({
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const draftLike = draftOk ? lookalikeOf(draft, approved) : null
-  const rulesCount = ours ? 4 : 2
+  const rulesCount = (ours ? 4 : 2) + (win ? 1 : 0)
   const capBad = !capL || capL < ADA
   const depBad = !depL || depL < 5n * ADA
   const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
@@ -1071,7 +1082,7 @@ function Issue({
             className="note-copy"
             onSubmit={(e) => {
               e.preventDefault()
-              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null })
+              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null, windowMs: win })
             }}
           >
             <h1 id="issue-title" className="wide title">
@@ -1191,6 +1202,17 @@ function Issue({
                   <span className="hint">{t('issue.cosign.d')}</span>
                   {cosL !== null && capL !== null && cosL >= capL && <span className="hint warn">{t('issue.cosign.overCap')}</span>}
                 </div>
+                <div className="field">
+                  <span className="label" id="win-label">{t('issue.window')}</span>
+                  <div className="seg" role="radiogroup" aria-labelledby="win-label">
+                    {WINDOWS.map((w) => (
+                      <button key={w.ms} type="button" role="radio" aria-checked={win === w.ms} disabled={creating || started} onClick={() => setWin(w.ms)}>
+                        {t(w.key)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="hint">{t('issue.window.d')}</span>
+                </div>
               </div>
             )}
             {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
@@ -1295,6 +1317,7 @@ function Open({
   anchor,
   onRevoke,
   rulebook,
+  nextAt,
   onFreeze,
   requests,
   canAskNotify,
@@ -1328,6 +1351,7 @@ function Open({
   anchor: Ref | null
   onRevoke: () => Promise<boolean>
   rulebook: Rulebook | null
+  nextAt: number
   onFreeze: (frozen: boolean) => Promise<boolean>
   requests: ApprovalRequest[]
   canAskNotify: boolean
@@ -1336,9 +1360,10 @@ function Open({
   onApprove: (q: ApprovalRequest, label: string) => Promise<void>
   onDecline: (id: string) => void
 }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const cap = BigInt(record.capLovelace)
   const cosignAt = record.cosignLovelace ? BigInt(record.cosignLovelace) : null
+  const clock = (ms: number) => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(ms)
   const approvedList = record.approved ?? []
   const labelOf = (l: string) => (l.startsWith('console.') ? t(l as Key) : l)
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
@@ -1388,7 +1413,7 @@ function Open({
     ? stoppersOf({ payee: attacker, lovelace: attackAmount, approved: approvedList, spent, cap, cosignAt })
     : []
   const frozen = !!rulebook?.frozen
-  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'frozen' | 'cosign' | 'ok' = !hasKey
+  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'frozen' | 'wait' | 'cosign' | 'ok' = !hasKey
     ? 'nokey'
     : noFuel
     ? 'fuel'
@@ -1402,6 +1427,8 @@ function Open({
         ? 'payee'
         : frozen
           ? 'frozen'
+          : now < nextAt
+          ? 'wait'
           : needsOwner
           ? 'cosign'
           : 'ok'
@@ -1540,6 +1567,15 @@ function Open({
                       anchor={anchor}
                       onRevoke={onRevoke}
                     />
+                  </dd>
+                </div>
+              )}
+              {!!record.windowMs && (
+                <div>
+                  <dt>{t('rule.window')}</dt>
+                  <dd>
+                    {t('rule.window.d', { w: t(windowKey(record.windowMs)) })}
+                    {now < nextAt && <> {t('rule.window.next', { at: clock(nextAt) })}</>}
                   </dd>
                 </div>
               )}
@@ -1821,6 +1857,11 @@ function Open({
                 <b>{t('console.frozen')}</b> {rulebook?.stopped ? t('console.stopped.d') : t('console.frozen.d', { wallet: ownerName })}
               </>
             )}
+            {verdict === 'wait' && (
+              <>
+                <b>{t('console.wait', { at: clock(nextAt) })}</b> {t('console.wait.d', { w: t(windowKey(record.windowMs ?? 0)) })}
+              </>
+            )}
             {verdict === 'cosign' && (
               <>
                 <b>{t('console.needsYou', { x: fmtAda(cosignAt ?? 0n) })}</b>{' '}
@@ -1902,6 +1943,7 @@ function Open({
       <Ledger
         payments={record.payments}
         cap={cap}
+        windowMs={record.windowMs}
         exportName={`huar-${serial}-ledger`}
         chart={<WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />}
       />
