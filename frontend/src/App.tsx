@@ -59,7 +59,6 @@ import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
 import { WeekChart } from './ui/WeekChart'
-import { ParticleUnderline } from './ui/ParticleUnderline'
 import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
@@ -941,7 +940,7 @@ function Specimen({
             <h1 id="hero-title" className="wide hero">
               {t('hero.title')
                 .split(/\*([^*]+)\*/)
-                .map((part, i) => (i % 2 ? <ParticleUnderline key={i}>{part}</ParticleUnderline> : part))}
+                .map((part, i) => (i % 2 ? <em key={i} className="hero-em">{part}</em> : part))}
             </h1>
             <p className="lede">{t('hero.lede')}</p>
             <div className="connect">
