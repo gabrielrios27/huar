@@ -11,7 +11,7 @@ import { chainTxs, type ChainTx } from './history'
 export const SUBSCRIPTION_LABEL = 7474
 
 /** Where Hunuc is paid, on Preprod. */
-export const BILLING_ADDRESS = ''
+export const BILLING_ADDRESS = 'addr_test1qrsgueyq05j2tk2vjeftjc3n0fa2jvu2zhyu77j75g8sqghyc0rx3kgqptlp4pllqvueknh044mhs0jlfcrzaz5mcc3qeacw8x'
 
 export type PlanId = 'pro' | 'business'
 
