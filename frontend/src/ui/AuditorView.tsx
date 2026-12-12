@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import { chainTxs, mergePayments, paymentsFromChain } from '../chain/history'
-import { ACCOUNT_TOKEN_NAME, deriveScripts, findAccountUtxo, lovelaceOf, readCapState, readRulebook, serialOf } from '../chain/huar'
+import { ACCOUNT_TOKEN_NAME, deriveScripts, findAccountUtxo, isStopped, lovelaceOf, readCapState, readRulebook, serialOf } from '../chain/huar'
 import { capAfter } from '../chain/rules'
 import type { Payment } from '../chain/store'
 import { recordFromFragment } from '../chain/viewLink'
@@ -45,7 +45,7 @@ export function AuditorView({ hash }: { hash: string }) {
         const txs = await chainTxs(s.accountAddress, new Set(), 60)
         const found = paymentsFromChain(txs, { address: s.accountAddress, policy: s.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: record.approved ?? [] })
         const payments = mergePayments([], found, serialOf(s.accountHash), () => crypto.randomUUID()) ?? []
-        if (live) setRead({ balance: u ? lovelaceOf(u.output.amount) : 0n, spent, frozen: !!rb?.frozen, payments, at: Date.now() })
+        if (live) setRead({ balance: u ? lovelaceOf(u.output.amount) : 0n, spent, frozen: !!rb?.frozen || (!!u && isStopped(s, u)), payments, at: Date.now() })
       } catch {
         if (live) setFailed(true)
       }
