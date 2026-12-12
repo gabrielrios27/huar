@@ -40,44 +40,28 @@ export function sampleShape(w: number, h: number, n: number, draw: (g: CanvasRen
   return out
 }
 
-/** A six-armed snowflake: each arm with two pairs of branches. */
-export function snowflake(cx: number, cy: number, r: number) {
+/** The ADA sign, ₳: an A with two crossbars, drawn as strokes (no font needed). */
+export function adaSign(cx: number, cy: number, h: number) {
   return (g: CanvasRenderingContext2D) => {
-    g.lineCap = 'round'
-    g.lineWidth = Math.max(2, r * 0.07)
+    const top = cy - h / 2
+    const half = h * 0.37
+    const legAt = (y: number) => (half * (y - top)) / h
+    g.lineJoin = 'miter'
+    g.lineCap = 'butt'
+    g.lineWidth = h * 0.13
     g.beginPath()
-    for (let a = 0; a < 6; a++) {
-      const th = (a / 6) * Math.PI * 2 - Math.PI / 2
-      const ux = Math.cos(th)
-      const uy = Math.sin(th)
-      g.moveTo(cx, cy)
-      g.lineTo(cx + ux * r, cy + uy * r)
-      for (const [at, len] of [
-        [0.45, 0.28],
-        [0.72, 0.2],
-      ]) {
-        const bx = cx + ux * r * at
-        const by = cy + uy * r * at
-        for (const side of [-1, 1]) {
-          const ph = th + side * (Math.PI / 3)
-          g.moveTo(bx, by)
-          g.lineTo(bx + Math.cos(ph) * r * len, by + Math.sin(ph) * r * len)
-        }
-      }
+    g.moveTo(cx - half, cy + h / 2)
+    g.lineTo(cx, top)
+    g.lineTo(cx + half, cy + h / 2)
+    g.stroke()
+    g.lineWidth = h * 0.075
+    g.beginPath()
+    for (const y of [cy + h * 0.05, cy + h * 0.22]) {
+      const w = legAt(y) + h * 0.2
+      g.moveTo(cx - w, y)
+      g.lineTo(cx + w, y)
     }
     g.stroke()
-  }
-}
-
-/** A falling drop: round below, pointed above. */
-export function drop(cx: number, cy: number, r: number) {
-  return (g: CanvasRenderingContext2D) => {
-    g.beginPath()
-    g.moveTo(cx, cy - r * 1.9)
-    g.bezierCurveTo(cx + r * 0.35, cy - r * 1.1, cx + r, cy - r * 0.45, cx + r, cy + r * 0.15)
-    g.arc(cx, cy + r * 0.15, r, 0, Math.PI)
-    g.bezierCurveTo(cx - r, cy - r * 0.45, cx - r * 0.35, cy - r * 1.1, cx, cy - r * 1.9)
-    g.fill()
   }
 }
 

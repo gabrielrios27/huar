@@ -150,8 +150,8 @@
   line-height: 1.25;
 }
 
-/* The snowmelt ornament: over the rosette, never in the way of a pointer. */
-.rosette .snowmelt {
+/* The cap ornament: over the rosette, never in the way of a pointer. */
+.rosette .cap-intro {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -159,16 +159,16 @@
   pointer-events: none;
   color: var(--ink);
 }
-/* While the flake forms over it, the number steps back; it returns with the water. */
+/* While the sign forms over it, the number steps back; it returns as the sign pours out. */
 .rosette .rosette-center,
 .rosette .flower,
 .rosette .micro {
   transition: opacity 600ms var(--ease);
 }
-.rosette[data-melt='flake'] .rosette-center {
+.rosette[data-intro='glyph'] .rosette-center {
   opacity: 0.1;
 }
-.rosette[data-melt='flake'] .flower,
-.rosette[data-melt='flake'] .micro {
+.rosette[data-intro='glyph'] .flower,
+.rosette[data-intro='glyph'] .micro {
   opacity: 0.25;
 }

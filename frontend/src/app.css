@@ -2031,19 +2031,27 @@ button.account-chip:focus-visible {
   height: 14px;
 }
 
-/* A word underlined by particles (ParticleUnderline). */
-.pu {
-  position: relative;
-  display: inline-block;
+/* The hero's key word: a quiet marker band behind its lower half, laid once. */
+.hero-em {
+  font-style: normal;
+  background-image: linear-gradient(oklch(41% 0.14 262 / 0.2), oklch(41% 0.14 262 / 0.2));
+  background-repeat: no-repeat;
+  background-position: 0 calc(100% - 0.21em);
+  background-size: 100% 0.4em;
+  padding: 0 0.06em;
+  margin: 0 -0.06em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
-.pu-line {
-  position: absolute;
-  left: -0.04em;
-  top: 0;
-  width: calc(100% + 0.08em);
-  height: calc(100% + 0.22em);
-  pointer-events: none;
-  color: var(--act);
+@media (prefers-reduced-motion: no-preference) {
+  .hero-em {
+    animation: hero-mark 900ms cubic-bezier(0.22, 1, 0.36, 1) 600ms both;
+  }
+  @keyframes hero-mark {
+    from {
+      background-size: 0% 0.4em;
+    }
+  }
 }
 
 /* Occasional tools under the account: folded by default. */
