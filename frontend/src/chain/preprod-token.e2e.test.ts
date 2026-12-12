@@ -19,6 +19,7 @@ import {
   mintTestToken,
   newAgentWords,
   readTokenState,
+  rulesMatchChain,
   sweepAgent,
   TEST_TOKEN_POLICY,
   tokenOf,
@@ -105,6 +106,8 @@ describe.skipIf(!wordsFile || !stateFile)("an account that pays in tUSD, on Prep
 
     // tUSD in: minted to the owner, 600 deposited.
     let u = await findAccountUtxo(s);
+    // The app's own check: the rules it derives are the ones on chain.
+    expect(rulesMatchChain(s, u!)).toBe(true);
     if (tokenOf(u!.output.amount, r) === 0n) {
       log("tUSD minted", await again(() => mintTestToken(owner, TUSD.name, 1000n * USD)));
       await pause(20_000);

@@ -2,6 +2,7 @@ import type React from 'react'
 import { downloadText } from '../chain/export'
 import { fmtAda } from '../chain/huar'
 import { ledgerCsv } from '../chain/ledgerCsv'
+import { fmtUnits } from '../chain/token'
 import { txUrl } from '../chain/provider'
 import type { Payment } from '../chain/store'
 import { useI18n, type Key } from '../i18n'
@@ -10,6 +11,7 @@ import { short, TxLink } from './parts'
 
 export const RULE: Record<string, Key> = {
   cap: 'why.cap',
+  tokencap: 'why.tokencap',
   fee: 'why.fee',
   payee: 'why.payee',
   fuel: 'why.fuel',
@@ -92,6 +94,8 @@ export function Ledger({
             const why =
               p.rule === 'cap' && p.after
                 ? t('why.cap.d', { after: fmtAda(BigInt(p.after)), cap: fmtAda(cap) })
+                : p.rule === 'tokencap' && p.after && p.token
+                  ? t('why.tokencap.d', { after: fmtUnits(BigInt(p.after), p.token.decimals), cap: fmtUnits(BigInt(p.token.cap), p.token.decimals), tk: p.token.ticker })
                 : p.rule === 'fuel'
                   ? t('why.fuel.d')
                 : p.rule === 'payee'
@@ -113,8 +117,17 @@ export function Ledger({
                 </div>
                 <div className="stub-main">
                   <span className="amt">
-                    <span className="num">{fmtAda(amount)}</span>
-                    <small> ADA</small>
+                    {p.token ? (
+                      <>
+                        <span className="num">{fmtUnits(BigInt(p.token.units), p.token.decimals)}</span>
+                        <small> {p.token.ticker}</small>
+                      </>
+                    ) : (
+                      <>
+                        <span className="num">{fmtAda(amount)}</span>
+                        <small> ADA</small>
+                      </>
+                    )}
                   </span>
                   <span className={`stamp stamp-${state}`}>
                     {state === 'paid'

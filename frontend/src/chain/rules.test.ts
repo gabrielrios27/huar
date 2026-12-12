@@ -50,6 +50,7 @@ describe('attributeRefusal', () => {
     payeeHash: 'd59bc1780888a440b8e3bb8199adb7afeff6a20bfaaf1ceb719e108a',
     cosignHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4',
     winHash: '810dd079310dbf5728f0fd6878a1b9217f351dd96a35fea00e1251ad',
+    tokenCapHash: 'dd3afc4b659f97ee0b9bcd33e5bf389e9346844537940b6f2a70d24d',
   }
   const failed = (hash: string) =>
     `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated\nscript: ${hash}\nspent budget: { mem: 382811, steps: 132257130 }`
@@ -60,6 +61,8 @@ describe('attributeRefusal', () => {
     expect(attributeRefusal(failed(hashes.payeeHash), hashes, false).rule).toBe('payee')
     expect(attributeRefusal(failed(hashes.cosignHash), hashes, false).rule).toBe('cosign')
     expect(attributeRefusal(failed(hashes.winHash), hashes, false).rule).toBe('window')
+    // The tUSD cap is its own rule, not the ADA cap (seen on Preprod, 12 December).
+    expect(attributeRefusal(failed(hashes.tokenCapHash), hashes, false).rule).toBe('tokencap')
   })
 
   it('does not call an agent short of fee ADA a refusal by a rule', () => {

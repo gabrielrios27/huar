@@ -126,6 +126,12 @@ describe('refusals', () => {
     expect(refusalText({ rule: 'cosign', payee: 'addr_test1x', lovelace: 12_000_000n, at: 0 }, { cap: 1n, cosignAbove: 10_000_000n })).toMatch(/request_approval/)
     expect(refusalText({ rule: 'payee', payee: 'addr_test1x', lovelace: 5_000_000n, at: 0 }, { cap: 1n, cosignAbove: null })).toMatch(/fixed when the account is issued/)
     expect(refusalText({ rule: 'frozen', payee: 'addr_test1x', lovelace: 5_000_000n, at: 0 }, { cap: 1n, cosignAbove: null })).toMatch(/froze the account/)
+    const tok = refusalText(
+      { rule: 'tokencap', after: 600_000_000n, token: { ticker: 'tUSD', decimals: 6, cap: 500_000_000n }, payee: 'addr_test1x', lovelace: 1_500_000n, at: 0 },
+      { cap: 20_000_000n, cosignAbove: null },
+    )
+    expect(tok).toMatch(/token_cap/)
+    expect(tok).toMatch(/600 of 500 tUSD/)
   })
 
   it('keeps the cap period the chain keys', () => {
