@@ -1,0 +1,84 @@
+{
+  "note": "Account files the Huar app exported for two made-up accounts (frontend deriveScripts + agentAccountFile). validators: sha256 of the compiled codes they were made with.",
+  "validators": {
+    "payee_allow_list.withdraw": "dada26ba9783a47f7a876405ffb34e86247c4a5425fb34304e41866d27fa7564",
+    "cosign_above.withdraw": "a4c7f4b43d0e22b80b257089bceaa1841944d3e90871f5501bf52697962a9f22"
+  },
+  "files": [
+    {
+      "huar": 1,
+      "network": "preprod",
+      "serial": "HU-9BB2-EB0B",
+      "accountAddress": "addr_test1wzdm96ctfje7pa3my9n8pcew69jvumwhsytclyxzmvp4krgzynmdj",
+      "accountScriptHash": "9bb2eb0b4cb3e0f63b216670e32ed164ce6dd781178f90c2db035b0d",
+      "ownerKeyHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "agentKeyHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "capLovelace": "20000000",
+      "periodMs": 604800000,
+      "maxFeeLovelace": "2000000",
+      "approved": [],
+      "cosignThreshold": null,
+      "settingsSeed": {
+        "txHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "outputIndex": 0
+      },
+      "accountSeed": {
+        "txHash": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "outputIndex": 1
+      },
+      "settingsRef": {
+        "txHash": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+        "outputIndex": 0
+      },
+      "agentAddress": "addr_test1vzet9v4jk2et9v4jk2et9v4jk2et9v4jk2et9v4jk2et9vspneuyz",
+      "ruleScriptHashes": {
+        "cap": "f997127b004287527e90a1667146ffdb881409ca8263b3fb1af3f7de",
+        "fee": "dae597e7d8f9c3c01e2d5d60d57f49553be8c171cc190e98ef4a7dbd",
+        "payee": null,
+        "cosign": null
+      },
+      "mandates": []
+    },
+    {
+      "huar": 1,
+      "network": "preprod",
+      "serial": "HU-9BB2-EB0B",
+      "accountAddress": "addr_test1wzdm96ctfje7pa3my9n8pcew69jvumwhsytclyxzmvp4krgzynmdj",
+      "accountScriptHash": "9bb2eb0b4cb3e0f63b216670e32ed164ce6dd781178f90c2db035b0d",
+      "ownerKeyHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "agentKeyHash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "capLovelace": "20000000",
+      "periodMs": 604800000,
+      "maxFeeLovelace": "2000000",
+      "approved": [
+        {
+          "address": "addr_test1qrm0dahk7mm0dahk7mm0dahk7mm0dahk7mm0dahk7mm0das8qurswpc8qurswpc8qurswpc8qurswpc8qurswpc8qurs22sm02",
+          "label": "Proveedor de prueba"
+        }
+      ],
+      "cosignThreshold": "10000000",
+      "windowMs": 600000,
+      "settingsSeed": {
+        "txHash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "outputIndex": 0
+      },
+      "accountSeed": {
+        "txHash": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "outputIndex": 1
+      },
+      "settingsRef": {
+        "txHash": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+        "outputIndex": 0
+      },
+      "agentAddress": "addr_test1vzet9v4jk2et9v4jk2et9v4jk2et9v4jk2et9v4jk2et9vspneuyz",
+      "ruleScriptHashes": {
+        "cap": "f997127b004287527e90a1667146ffdb881409ca8263b3fb1af3f7de",
+        "fee": "dae597e7d8f9c3c01e2d5d60d57f49553be8c171cc190e98ef4a7dbd",
+        "payee": "0500295143bf9675a67c7cb27949507445edc41c1e59eb7f67c42f89",
+        "cosign": "6641e4d56d33a340781dc8b830b276b35e50cb30c28b83bfa05c7173",
+        "window": "9c1865bcce0e4ef691f432cf1e66928258bbed0f02f15edb3da0ff43"
+      },
+      "mandates": []
+    }
+  ]
+}

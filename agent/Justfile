@@ -1,0 +1,20 @@
+# Agent component: an MCP server through which an AI agent (Claude Code,
+# Claude Desktop, Gemini CLI or any MCP client) pays from a Huar account with
+# the agent's own key. The chain enforces the account's rules: the server only
+# builds, signs and sends, and says which rule refused a payment.
+# Part of huar. Reads ../blueprint/plutus.json at build time and nothing from
+# the other components.
+
+# Install dependencies when node_modules is missing or package.json changed.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the server to dist/server.js (run it with `node dist/server.js`).
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+clean:
+    @rm -rf node_modules dist src/blueprint.generated.ts
