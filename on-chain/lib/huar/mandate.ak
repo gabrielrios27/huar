@@ -215,6 +215,13 @@ pub fn mandate_message(mandate: Mandate) -> ByteArray {
 /// of this mandate, for this account, at least this outflow, all of it to the
 /// mandate's payee, within its deadline (a whole minute), and spending its
 /// named output when it is single-use.
+///
+/// Assumes `payee_allow_list` is registered alongside `cosign_above` on the
+/// account (as Huar always issues them): `payee_allow_list` enforces
+/// `no_hidden_outflows` and `no_tokens_leave` on the same transaction.
+/// `protected` comes from the redeemer and is authenticated by the owner's
+/// Ed25519 signature over `sig_structure` (if a wallet signed with
+/// `hashed: true`, signature verification fails closed).
 pub fn mandate_covers(
   self: Transaction,
   wallet: Credential,
