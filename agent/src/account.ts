@@ -34,11 +34,13 @@ export type AccountFile = {
   approved: { address: string; label: string }[]
   cosignThreshold: string | null
   windowMs?: number
+  /** What a deposit may add besides ADA; absent on accounts issued without the deposit guard. */
+  depositAssets?: [string, string[]][]
   settingsSeed: Ref
   accountSeed: Ref
   settingsRef: Ref | null
   agentAddress: string | null
-  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string }
+  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string }
   mandates: SignedMandate[]
 }
 
@@ -89,6 +91,7 @@ export function readAccountFile(text: string): AccountFile {
     f.approved.every((p) => isPreprod(p?.address) && typeof p.label === 'string') &&
     (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
     (f.windowMs == null || (Number.isInteger(f.windowMs) && f.windowMs > 0)) &&
+    (f.depositAssets == null || (Array.isArray(f.depositAssets) && f.depositAssets.every((a) => Array.isArray(a) && hex(56).test(a[0]) && Array.isArray(a[1])))) &&
     (f.agentAddress == null || isPreprod(f.agentAddress)) &&
     !!f.ruleScriptHashes &&
     hex(56).test(f.ruleScriptHashes.cap) &&

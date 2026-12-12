@@ -18,9 +18,12 @@ import {
   closeAccount,
   createAccount,
   createAnchor,
+  deposit,
   deriveScripts,
   findAccountUtxo,
   isStopped,
+  mintTestToken,
+  TEST_TOKEN_POLICY,
   findAnchor,
   newAgentWords,
   requestApproval,
@@ -68,6 +71,7 @@ const log = (...a: unknown[]) =>
 // A run cut short resumes from a named step with VITE_HUAR_E2E_FROM.
 const STEPS = [
   "issue",
+  "guard",
   "pay",
   "ask",
   "mandate",
@@ -124,6 +128,7 @@ describe.skipIf(!wordsFile || !stateFile)(
                 periodMs: 7 * 24 * 60 * 60 * 1000,
                 approved: [{ address: SUPPLIER, label: "console.supplier" }],
                 cosignLovelace: (10n * ADA).toString(),
+                depositAssets: [],
                 steps: {},
                 status: "draft",
                 period: 0,
@@ -146,6 +151,31 @@ describe.skipIf(!wordsFile || !stateFile)(
         const agent = await agentOf(r.agentWords);
         const s = deriveScripts(r, agent.keyHash);
         log("account", s.accountHash, s.accountAddress);
+
+        // 1b. The deposit guard: a token the account was not issued to take is
+        //     refused by the chain; ADA still goes in.
+        if (at("guard")) {
+          const junk = "4a554e4b"; // "JUNK"
+          log("junk minted", await again(() => mintTestToken(owner, junk, 1n)));
+          let refused = "";
+          try {
+            await deposit(r, owner, 2n * ADA, () => undefined, [
+              { unit: TEST_TOKEN_POLICY + junk, quantity: "1" },
+            ]);
+          } catch (e) {
+            refused = e instanceof Error ? e.message : String(e);
+          }
+          log("junk deposit refused:", refused.slice(0, 160));
+          expect(refused).not.toBe("");
+          const ok = await again(() =>
+            deposit(r, owner, 2n * ADA, () => undefined),
+          );
+          log("2 ADA deposit", ok);
+          const u = await findAccountUtxo(s);
+          expect(
+            u?.output.amount.some((a) => a.unit.startsWith(TEST_TOKEN_POLICY)),
+          ).toBe(false);
+        }
 
         // 2. The agent pays 5 ADA alone, within the rules.
         if (at("pay")) {

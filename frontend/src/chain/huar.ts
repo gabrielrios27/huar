@@ -4,6 +4,7 @@ import {
   launchParts,
   lovelaceSpendingPeriodLimitScript,
   spendingWindowScript,
+  assetDepositAllowListScript,
   spendingWindowStateToData,
   proposeParts,
   SETTINGS_TOKEN_NAME,
@@ -33,11 +34,13 @@ import {
   type NativeScript,
   message,
   metadata,
+  mint,
   output,
   type PartEntry,
   type Payer,
   type PlutusScript,
   referenceInput,
+  resolveNativeScriptHash,
   resolveScriptHash,
   serializeNativeScript,
   spend,
@@ -227,6 +230,11 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   // At most one payment per window, when the account was issued with it (the library's spending_window).
   const win = r.windowMs ? spendingWindowScript({ ...pinned, window: r.windowMs }) : null
   const winHash = win ? resolveScriptHash(win.code, win.version) : null
+  // What a deposit may add, when the account was issued with the guard. Without
+  // it anyone can deposit any token, and tokens never leave (payee_allow_list):
+  // enough junk tokens and every payment runs past the ledger's budget.
+  const depositGuard = r.depositAssets ? assetDepositAllowListScript({ ...pinned, allowed: r.depositAssets }) : null
+  const guardHash = depositGuard ? resolveScriptHash(depositGuard.code, depositGuard.version) : null
   /** The datum, with the cap's state, the freeze, and the window's last upper bound (0: never spent). */
   const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
     spenders: [
@@ -236,12 +244,14 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
       ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
     ],
-    depositors: [],
+    depositors: guardHash ? [{ scriptHash: guardHash, data: 0 }] : [],
   })
   const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
   /** The rules as they stand on chain: with the stop in place of the fee cap while frozen. */
   const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, datumWith, agentKeyHash }
+  /** Every script the account registers: its rules and, when it has one, the deposit guard. */
+  const registered = (stopped = false) => [...rulesWhen(stopped), ...(depositGuard ? [depositGuard] : [])]
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, registered, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, depositGuard, guardHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -266,7 +276,7 @@ const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
 const sizeOf = (p: PlutusScript) => p.code.length / 2
 
 /** The rules of an account that go on the shelf. */
-const shelved = (s: AccountScripts): PlutusScript[] => s.rules.filter((p) => [s.payeeHash, s.cosignHash, s.winHash].includes(hashOf(p)))
+const shelved = (s: AccountScripts): PlutusScript[] => s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash].includes(hashOf(p)))
 
 type Shelf = Map<string, Ref>
 
@@ -529,13 +539,13 @@ export async function createAccount(
         seedUtxo,
         datum: s.datumWith(0, 0),
         admin: s.owner,
-        registerScripts: s.rules,
+        registerScripts: s.registered(),
         networkId: NETWORK_ID,
       }),
       ACCOUNT_MIN_LOVELACE + BigInt(r.depositLovelace),
     )
     const parts = [...minted]
-    parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
+    parts[1] = s.registered().map((p) => registerRule(p, shelf)) as unknown as PartEntry
     const res = await run(parts, owner, sent('mint'))
     r = { ...r, status: 'open', steps: { ...r.steps, mint: res.hash, deposit: res.hash }, sent: undefined }
     save(r)
@@ -559,6 +569,7 @@ export async function createAccount(
       walletUtxo: accountUtxo,
       datum: s.datumWith(0, 0),
       deposit: [{ unit: 'lovelace', quantity: r.depositLovelace }],
+      depositorScripts: s.depositGuard ? [s.depositGuard] : [],
     })
     const res = await run(parts, owner, sent('deposit'))
     r = { ...r, status: 'open', steps: { ...r.steps, deposit: res.hash }, sent: undefined }
@@ -674,13 +685,13 @@ async function issueAsPlan(
       seedUtxo,
       datum: s.datumWith(0, 0),
       admin: s.owner,
-      registerScripts: s.rules,
+      registerScripts: s.registered(),
       networkId: NETWORK_ID,
     }),
     ACCOUNT_MIN_LOVELACE + BigInt(r.depositLovelace),
   )
   const parts = [...minted]
-  parts[1] = s.rules.map((p) => registerRule(p, shelf)) as unknown as PartEntry
+  parts[1] = s.registered().map((p) => registerRule(p, shelf)) as unknown as PartEntry
   await plan.add({ mint: { parts, canSelect: selectable(own) } })
   if (missing.length === 0) {
     r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
@@ -900,7 +911,8 @@ export async function findSettingsUtxo(s: AccountScripts, ref?: Ref): Promise<UT
 
 // ---------- deposits ----------
 
-export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void): Promise<string> {
+/** A deposit: lovelace, and the tokens in `assets` (unit, quantity), which the account's deposit guard must allow. */
+export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bigint, onSigned: (h: string) => void, assets: Asset[] = []): Promise<string> {
   await assertSameOwner(owner)
   const agent = await agentIdentity(r)
   const s = deriveScripts(r, agent.keyHash)
@@ -908,8 +920,34 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash))
-  const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
+  const parts = walletDepositParts({
+    script: s.account,
+    walletUtxo: accountUtxo,
+    datum,
+    deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...assets],
+    depositorScripts: s.depositGuard ? [s.depositGuard] : [],
+  })
   return (await run(parts, owner, onSigned)).hash
+}
+
+// ---------- test tokens ----------
+
+/**
+ * Preprod test tokens, under a policy anyone can mint with: no signature, no
+ * deadline. Worth nothing, and the app never treats one as money unless the
+ * account was issued to take it.
+ */
+export const TEST_TOKEN_POLICY_SCRIPT: NativeScript = { type: 'all', scripts: [] }
+export const TEST_TOKEN_POLICY = resolveNativeScriptHash(TEST_TOKEN_POLICY_SCRIPT)
+
+/** Mints `quantity` of the test token named `nameHex` to the owner's wallet. */
+export async function mintTestToken(owner: OwnerWallet, nameHex: string, quantity: bigint, onSigned?: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
+  const parts = [
+    mint.native({ script: TEST_TOKEN_POLICY_SCRIPT, assets: { [nameHex]: quantity } }),
+    output({ address: owner.address, value: { lovelace: 1_500_000n, [TEST_TOKEN_POLICY + nameHex]: quantity } }),
+  ]
+  return (await run(parts as PartEntry[], owner, onSigned)).hash
 }
 
 // ---------- the agent pays ----------
@@ -1060,10 +1098,10 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
     walletTokenName: ACCOUNT_TOKEN_NAME,
     walletUtxo: accountUtxo,
     admin: s.owner,
-    deregisterScripts: s.rulesWhen(isStopped(s, accountUtxo)),
+    deregisterScripts: s.registered(isStopped(s, accountUtxo)),
   })
   const shelf = await readShelf(r.ownerKeyHash, s)
-  parts[1] = s.rulesWhen(isStopped(s, accountUtxo)).map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
+  parts[1] = s.registered(isStopped(s, accountUtxo)).map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
   if (shelf.size === 0) return (await run(parts, owner, onSigned)).hash
   // The close and the shelf's ADA back, as one plan: both signatures in a row,
   // then sent in order, the second as soon as the first is in a block.

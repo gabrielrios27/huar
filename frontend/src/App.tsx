@@ -452,6 +452,7 @@ export default function App() {
             ...(approved.length ? { approved } : {}),
             ...(cosign !== null ? { cosignLovelace: cosign.toString() } : {}),
             ...(windowMs ? { windowMs } : {}),
+            depositAssets: [],
             steps: {},
             status: 'draft',
             period: 0,
