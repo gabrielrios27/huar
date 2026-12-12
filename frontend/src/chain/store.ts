@@ -65,7 +65,7 @@ export type AccountRecord = {
   settingsRef?: Ref
   accountSeed?: Ref
   /** `shelf`: the transaction that published Huar's rules ('' when they were already there). */
-  steps: { launch?: string; shelf?: string; mint?: string; deposit?: string; close?: string }
+  steps: { launch?: string; shelf?: string; shelf2?: string; mint?: string; deposit?: string; close?: string }
   /** The first deposit rides in the mint (since 11 December 2026): no separate deposit step. */
   depositInMint?: boolean
   /**
@@ -73,7 +73,7 @@ export type AccountRecord = {
    * row, in the order they are sent. Kept until the account is on chain, so a
    * tab that closes midway sends the same transactions, never new ones.
    */
-  planTxs?: { name: 'launch' | 'shelf' | 'mint'; txHash: string; tx: string }[]
+  planTxs?: { name: 'launch' | 'shelf' | 'shelf2' | 'mint'; txHash: string; tx: string }[]
   /**
    * A step's transaction, saved the moment it is sent. If the tab closes before
    * it confirms, resuming waits for this one instead of sending a second (a

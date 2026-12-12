@@ -20,7 +20,7 @@ export function fmtUnits(units: bigint, decimals: number): string {
 /** A decimal amount of a token in its smallest unit: "12.5" with 6 decimals is 12500000. */
 export function toUnits(amount: number | string, decimals: number): bigint {
   const s = String(amount).trim().replace(',', '.')
-  if (!new RegExp(`^\d{1,12}(\.\d{1,${decimals}})?$`).test(s)) throw new Error(`Not an amount: ${s}`)
+  if (!new RegExp(String.raw`^\d{1,12}(\.\d{1,${decimals}})?$`).test(s)) throw new Error(`Not an amount: ${s}`)
   const [whole, frac = ''] = s.split('.')
   const u = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0')
   if (u <= 0n) throw new Error('The amount must be more than zero.')

@@ -130,6 +130,9 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
+/** Each payee adds its address to the payee rule: ten keep the rules' transaction well under the ledger's 16 KB. */
+const MAX_PAYEES = 10
+
 type IssueTerms = {
   cap: bigint
   dep: bigint
@@ -1336,7 +1339,8 @@ function Issue({
                       </li>
                     ))}
                   </ul>
-                  {!started && (
+                  {!started && approved.length >= MAX_PAYEES && <span className="hint">{t('issue.payees.max', { n: String(MAX_PAYEES) })}</span>}
+                  {!started && approved.length < MAX_PAYEES && (
                     <div className="add-payee">
                       <input
                         aria-label={t('issue.payees.add')}
@@ -1408,7 +1412,7 @@ function Issue({
                 )}
               </div>
             )}
-            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, sigs: t(canToken && tusd && win ? 'issue.sigs.4' : 'issue.sigs.3'), fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
             {low && (
               <p className="error-text">
                 {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}

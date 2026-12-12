@@ -97,20 +97,24 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
     hex(56).test(f.agentKeyHash ?? '') &&
     isLovelace(f.capLovelace) &&
     isLovelace(f.maxFeeLovelace) &&
-    typeof f.periodMs === 'number' &&
-    f.periodMs > 0 &&
+    Number.isSafeInteger(f.periodMs) &&
+    f.periodMs! > 0 &&
     isRef(f.settingsSeed) &&
     isRef(f.accountSeed) &&
     (f.settingsRef == null || isRef(f.settingsRef)) &&
     Array.isArray(f.approved) &&
-    f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string') &&
+    f.approved.length <= 50 &&
+    f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string' && p.label.length <= 80) &&
     (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
     (f.windowMs == null || (Number.isInteger(f.windowMs) && f.windowMs > 0)) &&
     (f.token == null ||
       (hex(56).test(f.token.policy) &&
         /^([0-9a-f]{2}){1,32}$/.test(f.token.name) &&
         typeof f.token.ticker === 'string' &&
+        f.token.ticker.length <= 12 &&
         Number.isInteger(f.token.decimals) &&
+        f.token.decimals >= 0 &&
+        f.token.decimals <= 18 &&
         /^\d{1,19}$/.test(f.token.cap))) &&
     (f.depositAssets == null ||
       (Array.isArray(f.depositAssets) &&

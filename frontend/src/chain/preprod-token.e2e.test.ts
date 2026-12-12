@@ -30,6 +30,8 @@ import type { OwnerWallet } from "./wallet";
 
 const wordsFile = import.meta.env.VITE_HUAR_E2E_OWNER as string | undefined;
 const stateFile = import.meta.env.VITE_HUAR_E2E_STATE as string | undefined;
+// With a pace too, the shelved rules come to about 17 KB and go in two transactions.
+const paced = !!import.meta.env.VITE_HUAR_E2E_PACE;
 const ADA = 1_000_000n;
 const USD = 10n ** BigInt(TUSD.decimals);
 const SUPPLIER =
@@ -79,6 +81,7 @@ describe.skipIf(!wordsFile || !stateFile)("an account that pays in tUSD, on Prep
             periodMs: 7 * 24 * 60 * 60 * 1000,
             approved: [{ address: SUPPLIER, label: "console.supplier" }],
             cosignLovelace: (10n * ADA).toString(),
+            ...(paced ? { windowMs: 10 * 60 * 1000 } : {}),
             depositAssets: [[TUSD.policy, [TUSD.name]]],
             token: { policy: TUSD.policy, name: TUSD.name, ticker: TUSD.ticker, decimals: TUSD.decimals, cap: (500n * USD).toString() },
             steps: {},
@@ -130,6 +133,14 @@ describe.skipIf(!wordsFile || !stateFile)("an account that pays in tUSD, on Prep
     await pause(20_000);
     u = await findAccountUtxo(s);
     expect(readTokenState(u!, s.tokenCapHash).accSpend).toBe(300n * USD);
+
+    if (paced) {
+      // A second payment would meet the pace first: close here.
+      await pause(20_000);
+      log("closed", await again(() => closeAccount(r, owner, () => undefined)));
+      save({ ...r, status: "closed" });
+      return;
+    }
 
     // 300 more: 600 in the week, over the 500 cap. token_cap refuses it.
     const p2 = await agentPay(r, SUPPLIER, 1_500_000n, () => undefined, undefined, undefined, undefined, undefined, false, 300n * USD);

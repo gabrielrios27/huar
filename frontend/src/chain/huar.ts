@@ -282,6 +282,24 @@ export const shelfAddress = (ownerKeyHash: string): string =>
 const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
 const sizeOf = (p: PlutusScript) => p.code.length / 2
 
+/**
+ * The shelved rules in groups that each fit one transaction: with a token and
+ * a pace they come to about 17 KB of scripts, over the ledger's 16 KB, so they
+ * go in two. Largest first, each in the first group with room.
+ */
+export function shelfBatches(ps: PlutusScript[], room = 14_500): PlutusScript[][] {
+  const groups: { size: number; ps: PlutusScript[] }[] = []
+  for (const p of [...ps].sort((a, b) => sizeOf(b) - sizeOf(a))) {
+    const g = groups.find((x) => x.size + sizeOf(p) <= room)
+    if (g) {
+      g.size += sizeOf(p)
+      g.ps.push(p)
+    } else groups.push({ size: sizeOf(p), ps: [p] })
+  }
+  if (groups.length > 2) throw new Error('SHELF_TOO_LARGE')
+  return groups.map((g) => g.ps)
+}
+
 /** The rules of an account that go on the shelf. */
 const shelved = (s: AccountScripts): PlutusScript[] =>
   s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash, s.tokenCapHash].includes(hashOf(p)))
@@ -517,21 +535,23 @@ export async function createAccount(
     const shelf = await readShelf(r.ownerKeyHash, s)
     const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
     if (missing.length > 0) {
-      progress('shelf', 'sign')
       const at = shelfAddress(r.ownerKeyHash)
-      const put = await run(
-        missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
-        owner,
-        (h) => progress('shelf', 'confirm', h),
-        refOf(seedUtxo),
-      )
-      for (const u of put.utxos) {
-        if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+      for (const batch of shelfBatches(missing)) {
+        progress('shelf', 'sign')
+        const put = await run(
+          batch.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
+          owner,
+          (h) => progress('shelf', 'confirm', h),
+          refOf(seedUtxo),
+        )
+        for (const u of put.utxos) {
+          if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+        }
+        r = { ...r, steps: { ...r.steps, shelf: put.hash } }
+        save(r)
+        progress('shelf', 'done', put.hash)
+        await waitForWallet(owner, put.hash)
       }
-      r = { ...r, steps: { ...r.steps, shelf: put.hash } }
-      save(r)
-      progress('shelf', 'done', put.hash)
-      await waitForWallet(owner, put.hash)
     } else {
       r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
       progress('shelf', 'done')
@@ -590,7 +610,9 @@ export async function createAccount(
 // ---------- issuing as one plan ----------
 
 /** The steps of an issue plan, in their order. */
-type IssueStep = 'launch' | 'shelf' | 'mint'
+type IssueStep = 'launch' | 'shelf' | 'shelf2' | 'mint'
+/** A second shelf transaction shows as the same step. */
+const shown = (n: IssueStep) => (n === 'shelf2' ? 'shelf' : n)
 
 /** The seed of the account's one-shot policy: an output the rulebook's transaction makes for it. */
 const ACCOUNT_SEED_LOVELACE = 2n * ADA
@@ -667,18 +689,22 @@ async function issueAsPlan(
   const own = [launch.txHash]
   if (missing.length > 0) {
     const at = shelfAddress(r.ownerKeyHash)
-    await plan.add({
-      shelf: {
-        parts: missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p, label: `shelf-${hashOf(p)}` })),
-        canSelect: selectable(own),
-      },
-    })
-    const put = plan.step('shelf')
-    for (const p of missing) {
-      const o = (put.outputs as unknown as PlanOut[]).find((x) => x.label === `shelf-${hashOf(p)}`)
-      if (o) shelf.set(hashOf(p), { txHash: put.txHash, outputIndex: o.outputIndex })
+    const batches = shelfBatches(missing)
+    for (const [i, batch] of batches.entries()) {
+      const name: IssueStep = i === 0 ? 'shelf' : 'shelf2'
+      await plan.add({
+        [name]: {
+          parts: batch.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p, label: `shelf-${hashOf(p)}` })),
+          canSelect: selectable(own),
+        },
+      })
+      const put = plan.step(name)
+      for (const p of batch) {
+        const o = (put.outputs as unknown as PlanOut[]).find((x) => x.label === `shelf-${hashOf(p)}`)
+        if (o) shelf.set(hashOf(p), { txHash: put.txHash, outputIndex: o.outputIndex })
+      }
+      own.push(put.txHash)
     }
-    own.push(put.txHash)
   }
 
   // The account, with its first deposit and its rules registered.
@@ -713,15 +739,15 @@ async function issueAsPlan(
     await plan.sign({
       signers: ownerSigner(owner, () => {
         // The one signed just before waits its turn; this one is asked for now.
-        if (asked > 0) progress(order[asked - 1], 'queued')
-        progress(order[asked++] ?? 'mint', 'sign')
+        if (asked > 0) progress(shown(order[asked - 1]), 'queued')
+        progress(shown(order[asked++] ?? 'mint'), 'sign')
       }),
     })
   } catch (err) {
     // Nothing was sent: the next try builds a new plan.
     throw err
   }
-  if (asked > 0) progress(order[asked - 1], 'queued')
+  if (asked > 0) progress(shown(order[asked - 1]), 'queued')
   // The signed transactions, kept before the first is sent.
   r = { ...r, planTxs: plan.steps.map((st) => ({ name: st.name as IssueStep, txHash: st.txHash, tx: st.signedTx ?? '' })) }
   save(r)
@@ -735,7 +761,7 @@ async function resumeIssuePlan(r: AccountRecord, owner: OwnerWallet, save: (r: A
     if (r.steps[st.name]) continue
     if ((await provider.fetchUTxOs(st.txHash).catch(() => [])).length > 0) {
       r = { ...r, steps: { ...r.steps, [st.name]: st.txHash, ...(st.name === 'mint' ? { deposit: st.txHash } : {}) } }
-      progress(st.name, 'done', st.txHash)
+      progress(shown(st.name), 'done', st.txHash)
       continue
     }
     pending[st.name] = st.tx
@@ -759,7 +785,7 @@ async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, 
       const state = st.status === 'included' || st.status === 'final' ? 'done' : st.status === 'sent' ? 'confirm' : null
       if (!state || told.get(name) === state) continue
       told.set(name, state)
-      progress(name, state, st.txHash)
+      progress(shown(name), state, st.txHash)
       if (state === 'confirm') phase('block', st.txHash)
       if (state === 'done') {
         r = { ...r, steps: { ...r.steps, [name]: st.txHash, ...(name === 'mint' ? { deposit: st.txHash } : {}) } }
