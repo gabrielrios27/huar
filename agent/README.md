@@ -52,7 +52,7 @@ The key stays in `agent/.env`; the client configuration only holds the path of t
 - **With Claude Code as the client.** The request was in Spanish: say what is left this week, pay the supplier 5 ADA for invoice 4129, then pay them 50 ADA.
   - It reported 7 ADA left.
   - It [paid 5 ADA](https://preprod.cexplorer.io/tx/a0c7a7db3f5a7ad4ceb0470b5503dbecdd1f2eaf37b721255bb43aa0af7710f1).
-  - It said the 50 ADA payment was refused by the weekly cap, and that nothing was sent.
+  - It said the 50 ADA payment was refused by the weekly cap, and that nothing was sent. That refusal came from the server's check before building, because the account held less than 50 ADA, not from the chain.
 
 ## Tests
 `just -f agent/Justfile test`.
