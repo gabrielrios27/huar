@@ -622,16 +622,18 @@ export default function App() {
     }
   }
 
-  async function addTokens(units: bigint) {
-    if (!record || !owner || !record.token) return
+  async function addTokens(units: bigint): Promise<boolean> {
+    if (!record || !owner || !record.token) return false
     setError(null)
     try {
       const unit = record.token.policy + record.token.name
       await task('task.deposit', 1, () => deposit(record, owner, 0n, () => undefined, [{ unit, quantity: units.toString() }]))
       setFlash((f) => f + 1)
       await refresh(record, owner)
+      return true
     } catch (e) {
       setError(friendly(e, t))
+      return false
     }
   }
 
