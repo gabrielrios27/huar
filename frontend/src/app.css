@@ -1668,7 +1668,7 @@ button.linkish {
 /* ============================================================
    Connect my agent: a sheet of steps over the page
    ============================================================ */
-.connect {
+dialog.connect {
   width: min(44rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
   padding: 0;
@@ -1684,12 +1684,12 @@ dialog.connect:not([open]) {
   display: none;
 }
 
-.connect::backdrop {
+dialog.connect::backdrop {
   background: oklch(31% 0.058 176 / 0.35);
   backdrop-filter: blur(2px);
 }
 
-.connect[open] {
+dialog.connect[open] {
   animation: print-in 380ms var(--ease) both;
 }
 
@@ -1767,7 +1767,7 @@ dialog.connect:not([open]) {
   box-shadow: 0 0 0 3px var(--act-tint);
 }
 
-.connect .code {
+dialog.connect .code {
   margin: 0;
   padding: 0.6rem 0.75rem;
   overflow-x: auto;
@@ -1827,12 +1827,12 @@ dialog.connect:not([open]) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .connect[open] {
+  dialog.connect[open] {
     animation: none;
   }
 }
 
-.connect {
+dialog.connect {
   overflow-x: hidden;
 }
 
@@ -1847,7 +1847,7 @@ dialog.connect:not([open]) {
   justify-self: start;
 }
 
-.connect .code {
+dialog.connect .code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -2392,7 +2392,7 @@ button.account-chip:focus-visible {
   font-weight: 600;
 }
 
-.connect.plans {
+dialog.connect.plans {
   width: min(60rem, calc(100vw - 2rem));
 }
 
