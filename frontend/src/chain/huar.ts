@@ -3,6 +3,8 @@ import {
   feeCapScript,
   launchParts,
   lovelaceSpendingPeriodLimitScript,
+  spendingWindowScript,
+  spendingWindowStateToData,
   proposeParts,
   SETTINGS_TOKEN_NAME,
   type SettingsDatum,
@@ -13,6 +15,7 @@ import {
   spendingPeriodStateToData,
   type WalletDatum,
   walletCloseParts,
+  walletUpdatePermissionsParts,
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
@@ -29,6 +32,7 @@ import {
   MeshWallet,
   type NativeScript,
   message,
+  metadata,
   output,
   type PartEntry,
   type Payer,
@@ -43,11 +47,12 @@ import {
   withdrawal,
 } from '@meshsdk/core'
 import { phase, settle } from './activity'
+import { answerMetadata, REQUEST_LABEL, requestMetadata } from './requests'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
-import { attributeRefusal, capAfter, shortError } from './rules'
+import { attributeRefusal, capAfter, shortError, spentInput } from './rules'
 export { capAfter, shortError }
 import type { AccountRecord, Payment, Ref, RefusalRule } from './store'
 import { assertSameOwner, type OwnerWallet } from './wallet'
@@ -207,6 +212,10 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const fee = feeCapScript({ ...pinned, maxFee: Number(r.maxFeeLovelace) })
   const capHash = resolveScriptHash(cap.code, cap.version)
   const feeHash = resolveScriptHash(fee.code, fee.version)
+  // The freeze: the same fee cap at 1 lovelace. No transaction costs that
+  // little, so while it stands in for the real cap every spend is refused.
+  const feeStop = feeCapScript({ ...pinned, maxFee: 1 })
+  const feeStopHash = resolveScriptHash(feeStop.code, feeStop.version)
   // Our own rules, when the account was issued with them.
   const payee = r.approved?.length
     ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
@@ -214,17 +223,24 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
   const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
   const cosignHash = cosign ? resolveScriptHash(cosign.code, cosign.version) : null
-  const datumWith = (period: number, accSpend: number): WalletDatum => ({
+  // At most one payment per window, when the account was issued with it (the library's spending_window).
+  const win = r.windowMs ? spendingWindowScript({ ...pinned, window: r.windowMs }) : null
+  const winHash = win ? resolveScriptHash(win.code, win.version) : null
+  /** The datum, with the cap's state, the freeze, and the window's last upper bound (0: never spent). */
+  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
-      { scriptHash: feeHash, data: 0 },
+      { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
       ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
+      ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
     ],
     depositors: [],
   })
-  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : [])]
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, cosign, capHash, feeHash, payeeHash, cosignHash, datumWith, agentKeyHash }
+  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
+  /** The rules as they stand on chain: with the stop in place of the fee cap while frozen. */
+  const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -249,7 +265,7 @@ const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
 const sizeOf = (p: PlutusScript) => p.code.length / 2
 
 /** The rules of an account that go on the shelf. */
-const shelved = (s: AccountScripts): PlutusScript[] => s.rules.filter((p) => [s.payeeHash, s.cosignHash].includes(hashOf(p)))
+const shelved = (s: AccountScripts): PlutusScript[] => s.rules.filter((p) => [s.payeeHash, s.cosignHash, s.winHash].includes(hashOf(p)))
 
 type Shelf = Map<string, Ref>
 
@@ -769,6 +785,25 @@ export function readCapState(u: UTxO, capHash: string): CapState | null {
   }
 }
 
+/** The window rule's state on chain: the upper bound of the last payment's validity range, 0 if none. */
+export function readWindowState(u: UTxO, winHash: string | null): number {
+  if (!winHash) return 0
+  try {
+    if (!u.output.plutusData) return 0
+    type D = { fields?: D[]; map?: { k: D; v: D }[]; bytes?: string; int?: bigint }
+    const d = deserializeDatum<D>(u.output.plutusData)
+    const f = d.fields?.[0]?.map?.find((e) => e.k.bytes === winHash)?.v.fields
+    return f?.[0]?.int !== undefined ? Number(f[0].int) : 0
+  } catch {
+    return 0
+  }
+}
+
+/** When the window rule lets the account pay again: 0 when it can now, or has no window. */
+export function nextPaymentAt(r: AccountRecord, lastUpper: number): number {
+  return r.windowMs && lastUpper ? lastUpper + r.windowMs : 0
+}
+
 /** The script hashes of the rules the account's datum lists on chain. */
 export function datumRuleHashes(u: UTxO): string[] | null {
   try {
@@ -790,8 +825,46 @@ export function datumRuleHashes(u: UTxO): string[] | null {
 export function rulesMatchChain(s: AccountScripts, u: UTxO): boolean {
   const onChain = datumRuleHashes(u)
   if (!onChain) return false
-  const ours = [s.capHash, s.feeHash, s.payeeHash, s.cosignHash].filter((h): h is string => !!h)
+  const fee = onChain.includes(s.feeStopHash) ? s.feeStopHash : s.feeHash
+  const ours = [s.capHash, fee, s.payeeHash, s.cosignHash, s.winHash].filter((h): h is string => !!h)
   return ours.length === onChain.length && ours.every((h) => onChain.includes(h))
+}
+
+/** Whether the account is frozen: its fee cap is the 1-lovelace stop, so the chain refuses every spend. */
+export function isStopped(s: AccountScripts, u: UTxO): boolean {
+  return !!datumRuleHashes(u)?.includes(s.feeStopHash)
+}
+
+/**
+ * Freezes the account at once, or lets it pay again: one transaction the owner
+ * signs, in the next block. The owner, as the account's admin, swaps the fee
+ * cap for the 1-lovelace stop (or back), which the library allows in a single
+ * permissions update with no waiting window. Frozen, the chain refuses every
+ * payment, the agent's and the ones the owner approves alike; deposits and the
+ * emergency close still work. Freezing also spends the revocation anchor in the
+ * same transaction, so the mandates stop for good.
+ */
+export async function stopAccount(r: AccountRecord, owner: OwnerWallet, stop: boolean, anchor: Ref | null, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
+  const agent = await agentIdentity(r)
+  const s = deriveScripts(r, agent.keyHash)
+  const accountUtxo = await findAccountUtxo(s)
+  if (!accountUtxo) throw new Error('ACCOUNT_GONE')
+  if (isStopped(s, accountUtxo) === stop) return refKey(accountUtxo.input)
+  // The cap's state travels unchanged: the library refuses an update that
+  // rewrites the data of a rule it keeps.
+  const state = readCapState(accountUtxo, s.capHash)
+  if (!state) throw new Error('ACCOUNT_GONE')
+  const parts = walletUpdatePermissionsParts({
+    script: s.account,
+    walletUtxo: accountUtxo,
+    newDatum: s.datumWith(state.period, Number(state.accSpend), stop, readWindowState(accountUtxo, s.winHash)),
+    admin: s.owner,
+    deregisterScripts: [stop ? s.fee : s.feeStop],
+    registerScripts: [stop ? s.feeStop : s.fee],
+  })
+  if (stop && anchor) parts.push(spend.native({ utxo: anchor, script: revocationScript(r.ownerKeyHash) }))
+  return (await run(parts, owner, onSigned)).hash
 }
 
 /**
@@ -833,7 +906,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
-  const datum = s.datumWith(st.period, Number(st.accSpend))
+  const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash))
   const parts = walletDepositParts({ script: s.account, walletUtxo: accountUtxo, datum, deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }] })
   return (await run(parts, owner, onSigned)).hash
 }
@@ -841,7 +914,7 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
 // ---------- the agent pays ----------
 
 export type PayOutcome =
-  | { ok: true; hash: string; period: number; accSpend: bigint }
+  | { ok: true; hash: string; period: number; accSpend: bigint; nextAt: number }
   | { ok: false; rule: RefusalRule; reason?: string; after?: bigint }
 
 export async function agentPay(
@@ -855,6 +928,10 @@ export async function agentPay(
   memo?: string,
   /** A mandate the owner signed, standing in for their signature above the co-sign amount. */
   mandate?: SignedMandate,
+  /** The approval request this payment answers: named on chain, so every browser sees it done. */
+  answers?: string,
+  /** Tests only: build the payment even when the app knows the chain will refuse it (frozen, or inside the window). */
+  force = false,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -864,25 +941,40 @@ export async function agentPay(
   if (!accountUtxo || !settingsUtxo) throw new Error('ACCOUNT_GONE')
   // Frozen, the agent's key alone cannot start a payment: say so instead of building one.
   if (!cosigner && rulebookOf(settingsUtxo, r.ownerKeyHash, agent.keyHash)?.frozen) throw new Error('AGENT_FROZEN')
+  // Frozen with the stop, nothing leaves the account, approved or not.
+  const stopped = isStopped(s, accountUtxo)
+  if (!force && stopped) throw new Error(cosigner ? 'ACCOUNT_FROZEN' : 'AGENT_FROZEN')
+  // The rules as they stand on chain: with the stop in place of the fee cap while frozen.
+  const rules = s.rulesWhen(stopped)
   // The chain is the source of truth for what was spent this week.
   const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const w = capAfter(state, r.periodMs, lovelace)
   if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
     return { ok: false, rule: 'balance' }
   }
+  // One payment per window: the range may span at most the window, and must
+  // start a full window after the last payment's range ended.
+  const lastUpper = readWindowState(accountUtxo, s.winHash)
+  const nextAt = nextPaymentAt(r, lastUpper)
+  if (nextAt && w.from < nextAt && !force) return { ok: false, rule: 'window', after: BigInt(nextAt) }
+  // The chain sees the range in whole slots (one second on Preprod): the window
+  // rule records the upper bound as the chain sees it, so round to the second.
+  const sec = (ms: number) => Math.floor(ms / 1000) * 1000
+  const from = r.windowMs ? Math.ceil(w.from / 1000) * 1000 : w.from
+  const until = sec(Math.min(w.until, mandate ? mandate.until : Infinity, r.windowMs ? from + r.windowMs : Infinity))
   const parts = walletSpendParts({
     script: s.account,
     walletUtxo: accountUtxo,
     settingsUtxo,
-    datum: s.datumWith(w.period, Number(w.accSpend)),
+    datum: s.datumWith(w.period, Number(w.accSpend), stopped, until),
     payoutAddress: payee,
     payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
     changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
     signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
-    spenderScripts: s.rules,
-    validFrom: w.from,
-    // A mandate's deadline bounds the transaction too.
-    validUntil: mandate ? Math.min(w.until, mandate.until) : w.until,
+    spenderScripts: rules,
+    validFrom: from,
+    // A mandate's deadline bounds the transaction too, and so does the window.
+    validUntil: until,
   })
   // A revocable mandate holds while the owner's anchor is unspent: the payment reads it.
   if (mandate?.revocable) parts.push(referenceInput({ utxo: mandate.revocable }))
@@ -890,13 +982,17 @@ export async function agentPay(
   // the mandate as its redeemer when there is one.
   const shelf = await readShelf(r.ownerKeyHash, s)
   const mandateData = mandate && s.cosign ? mandateRedeemer(s.accountHash, mandate) : null
-  parts[1] = s.rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
+  parts[1] = rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
   let built: Awaited<ReturnType<typeof builder.build>>
   phase('build')
   try {
     // Building evaluates every rule's script: a refusal surfaces here,
     // before anything is signed or sent.
-    built = await builder.build(memo ? [...parts, message({ text: memo })] : parts, { payer: agent.wallet })
+    const extra = [
+      ...(memo ? [message({ text: memo })] : []),
+      ...(answers ? [metadata({ metadataLabel: REQUEST_LABEL, value: answerMetadata(answers) })] : []),
+    ]
+    built = await builder.build([...parts, ...extra], { payer: agent.wallet })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.warn('[huar] agent payment refused:', msg)
@@ -911,12 +1007,24 @@ export async function agentPay(
     phase('sign')
     await built.sign({ signers: [cosigner.api] }) // the owner, in their wallet
   }
-  await built.submit()
+  try {
+    await built.submit()
+  } catch (err) {
+    // Right after a revocation the provider may still list the anchor, so the
+    // payment evaluates; the ledger then refuses it because the anchor is gone.
+    // That is the mandate not holding, as cosign_above would have said.
+    if (mandate?.revocable && spentInput(err, mandate.revocable)) {
+      settle()
+      return { ok: false, rule: 'cosign' }
+    }
+    throw err
+  }
   phase('block', built.txHash)
   onSigned(built.txHash)
   await waitForTx(built.txHash).finally(settle)
-  return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend }
+  return { ok: true, hash: built.txHash, period: w.period, accSpend: w.accSpend, nextAt: nextPaymentAt(r, until) }
 }
+
 
 // ---------- the agent's own ADA (fees and collateral) ----------
 
@@ -951,10 +1059,10 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
     walletTokenName: ACCOUNT_TOKEN_NAME,
     walletUtxo: accountUtxo,
     admin: s.owner,
-    deregisterScripts: s.rules,
+    deregisterScripts: s.rulesWhen(isStopped(s, accountUtxo)),
   })
   const shelf = await readShelf(r.ownerKeyHash, s)
-  parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
+  parts[1] = s.rulesWhen(isStopped(s, accountUtxo)).map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
   if (shelf.size === 0) return (await run(parts, owner, onSigned)).hash
   // The close and the shelf's ADA back, as one plan: both signatures in a row,
   // then sent in order, the second as soon as the first is in a block.
@@ -1192,6 +1300,43 @@ export async function setAgentFrozen(
   const applied = plan.step('apply')
   const out = (applied.outputs as unknown as PlanOut[]).find((o) => o.address === s.settingsAddress)
   return out ? { txHash: applied.txHash, outputIndex: out.outputIndex } : refOf(state.utxo)
+}
+
+// ---------- approval requests ----------
+
+/**
+ * The agent asks the owner for a payment it cannot make alone. The request is
+ * a transaction from the agent to itself carrying the request as metadata
+ * (about 0.17 ADA in fees, from the agent's fuel): the owner's app reads it
+ * from the agent's address, in any browser. Nothing leaves the account.
+ */
+export async function requestApproval(r: AccountRecord, payee: string, lovelace: bigint, memo?: string, why?: string): Promise<string> {
+  if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
+  const agent = await agentOf(r.agentWords)
+  const s = deriveScripts(r, agent.keyHash)
+  const send = async () => {
+    phase('build')
+    const built = await builder.build([metadata({ metadataLabel: REQUEST_LABEL, value: requestMetadata(s.accountHash, payee, lovelace, memo, why) })], {
+      payer: agent.wallet,
+    })
+    await built.sign()
+    await built.submit()
+    return built
+  }
+  let built: Awaited<ReturnType<typeof send>>
+  try {
+    built = await send()
+  } catch (err) {
+    // Right after a payment the provider may still list the agent's output it
+    // spent, and the ledger refuses the request. Asking again once the index
+    // caught up is harmless: at worst the owner sees the same request twice.
+    if ((err as { code?: string }).code !== 'REJECTED') throw err
+    await new Promise((ok) => setTimeout(ok, 20_000))
+    built = await send()
+  }
+  phase('block', built.txHash)
+  await waitForTx(built.txHash).finally(settle)
+  return built.txHash
 }
 
 // ---------- formatting ----------

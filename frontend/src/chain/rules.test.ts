@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { attributeRefusal, capAfter, stoppersOf } from './rules'
+import { attributeRefusal, capAfter, spentInput, stoppersOf } from './rules'
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 // Thursday 10 December 2026, 21:00 UTC. Weeks counted from the Unix epoch start on Thursdays.
@@ -49,6 +49,7 @@ describe('attributeRefusal', () => {
     feeHash: '4b62c01fe68af2e8f69d1ac584a8cb8f2af943c49c0eb8997e5960fb',
     payeeHash: 'd59bc1780888a440b8e3bb8199adb7afeff6a20bfaaf1ceb719e108a',
     cosignHash: '0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4',
+    winHash: '810dd079310dbf5728f0fd6878a1b9217f351dd96a35fea00e1251ad',
   }
   const failed = (hash: string) =>
     `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated\nscript: ${hash}\nspent budget: { mem: 382811, steps: 132257130 }`
@@ -58,6 +59,7 @@ describe('attributeRefusal', () => {
     expect(attributeRefusal(failed(hashes.feeHash), hashes, false).rule).toBe('fee')
     expect(attributeRefusal(failed(hashes.payeeHash), hashes, false).rule).toBe('payee')
     expect(attributeRefusal(failed(hashes.cosignHash), hashes, false).rule).toBe('cosign')
+    expect(attributeRefusal(failed(hashes.winHash), hashes, false).rule).toBe('window')
   })
 
   it('does not call an agent short of fee ADA a refusal by a rule', () => {
@@ -95,5 +97,25 @@ describe('which rules stop a payment (the attack demo)', () => {
   it('nothing stops it when the rules allow it: the demo must not send', () => {
     expect(stoppersOf({ ...base, lovelace: 5_000_000n })).toEqual([])
     expect(stoppersOf({ ...base, payee: 'addr_test1supplier', lovelace: 5_000_000n, approved: [{ address: 'addr_test1supplier' }] })).toEqual([])
+  })
+})
+
+describe('spentInput', () => {
+  const anchor = { txHash: '134ea8c7967ef4e4b204697a79fe39f1488c7a9bbcb50467d547d1a356bec5f3', outputIndex: 0 }
+  // The shape the ledger answered on Preprod, nested as the plan's error cause.
+  const refused = (hash: string, ix: number) =>
+    Object.assign(new Error('the ledger refused the transaction'), {
+      cause: { data: { contents: { error: [`ConwayUtxowFailure (UtxoFailure (BadInputsUTxO (NonEmptySet (fromList [TxIn (TxId {unTxId = SafeHash "${hash}"}) (TxIx {unTxIx = ${ix}})]))))`] } } },
+    })
+
+  it('names a refusal caused by the spent anchor', () => {
+    expect(spentInput(refused(anchor.txHash, 0), anchor)).toBe(true)
+  })
+  it('ignores another spent input, or another output of the same transaction', () => {
+    expect(spentInput(refused('ab'.repeat(32), 0), anchor)).toBe(false)
+    expect(spentInput(refused(anchor.txHash, 1), anchor)).toBe(false)
+  })
+  it('ignores other refusals', () => {
+    expect(spentInput(new Error(`FeeTooSmallUTxO ${anchor.txHash}`), anchor)).toBe(false)
   })
 })

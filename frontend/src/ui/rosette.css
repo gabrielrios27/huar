@@ -149,3 +149,26 @@
   text-wrap: balance;
   line-height: 1.25;
 }
+
+/* The cap ornament: over the rosette, never in the way of a pointer. */
+.rosette .cap-intro {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: var(--ink);
+}
+/* While the sign forms over it, the number steps back; it returns as the sign pours out. */
+.rosette .rosette-center,
+.rosette .flower,
+.rosette .micro {
+  transition: opacity 600ms var(--ease);
+}
+.rosette[data-intro='glyph'] .rosette-center {
+  opacity: 0.1;
+}
+.rosette[data-intro='glyph'] .flower,
+.rosette[data-intro='glyph'] .micro {
+  opacity: 0.25;
+}

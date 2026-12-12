@@ -1,9 +1,11 @@
+import type React from 'react'
 import { downloadText } from '../chain/export'
 import { fmtAda } from '../chain/huar'
 import { ledgerCsv } from '../chain/ledgerCsv'
 import { txUrl } from '../chain/provider'
 import type { Payment } from '../chain/store'
 import { useI18n, type Key } from '../i18n'
+import { windowKey } from './pace'
 import { short, TxLink } from './parts'
 
 export const RULE: Record<string, Key> = {
@@ -12,6 +14,7 @@ export const RULE: Record<string, Key> = {
   payee: 'why.payee',
   fuel: 'why.fuel',
   cosign: 'why.cosign',
+  window: 'why.window',
   balance: 'why.balance',
   ledger: 'why.ledger',
   notsent: 'why.notsent',
@@ -35,6 +38,8 @@ export function Ledger({
   beforeIssue,
   exportName,
   note,
+  chart,
+  windowMs,
 }: {
   payments: Payment[]
   cap: bigint
@@ -44,6 +49,10 @@ export function Ledger({
   exportName?: string
   /** A line under the title: whose ledger this is, when it is not the open account's. */
   note?: string
+  /** Shown under the title: the week's spending. */
+  chart?: React.ReactNode
+  /** The account's pace rule, to explain a refusal by it. */
+  windowMs?: number
 }) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
@@ -71,6 +80,7 @@ export function Ledger({
         </span>
       </header>
       {note && <p className="ledger-note">{note}</p>}
+      {chart}
       {list.length === 0 ? (
         <p className="ledger-empty">{beforeIssue ? t('ledger.empty.issue') : t('ledger.empty')}</p>
       ) : (
@@ -88,6 +98,8 @@ export function Ledger({
                   ? t('why.payee.d')
                   : p.rule === 'cosign'
                     ? t('why.cosign.d')
+                : p.rule === 'window' && p.after
+                  ? t('why.window.d', { w: t(windowKey(windowMs ?? 0)), at: time(Number(p.after)) })
                 : p.rule === 'balance'
                   ? t('why.balance.d')
                   : p.reason === 'INTERRUPTED'

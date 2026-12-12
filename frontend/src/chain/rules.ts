@@ -15,7 +15,7 @@ export function capAfter(state: { period: number; accSpend: bigint }, periodMs: 
   return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
 }
 
-export type RuleHashes = { capHash: string; feeHash: string; payeeHash?: string | null; cosignHash?: string | null }
+export type RuleHashes = { capHash: string; feeHash: string; payeeHash?: string | null; cosignHash?: string | null; winHash?: string | null }
 
 export type Refusal = { rule: RefusalRule; reason?: string }
 
@@ -35,6 +35,7 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (msg.includes(s.feeHash)) return { rule: 'fee', reason: shortError(msg) }
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
+  if (s.winHash && msg.includes(s.winHash)) return { rule: 'window' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   // A script refused it, but none we can name: the ledger's rules.
   if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }
@@ -59,4 +60,20 @@ export function stoppersOf(p: {
     ...(p.spent + p.lovelace > p.cap ? (['cap'] as const) : []),
     ...(p.cosignAt !== null && p.lovelace > p.cosignAt ? (['cosign'] as const) : []),
   ]
+}
+
+/** Whether the ledger refused a submission because `ref` was already spent (BadInputsUTxO). */
+export function spentInput(err: unknown, ref: { txHash: string; outputIndex: number }): boolean {
+  const seen = new Set<unknown>()
+  const texts: string[] = []
+  for (let e: unknown = err; e && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e)
+    texts.push(e instanceof Error ? e.message : typeof e === 'string' ? e : JSON.stringify(e))
+  }
+  const all = texts.join(' ')
+  if (!all.includes('BadInputsUTxO')) return false
+  const at = all.indexOf(ref.txHash)
+  if (at < 0) return false
+  const ix = /TxIx \{unTxIx = (\d+)\}/.exec(all.slice(at))
+  return !ix || Number(ix[1]) === ref.outputIndex
 }

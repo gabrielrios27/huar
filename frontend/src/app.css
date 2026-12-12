@@ -1846,3 +1846,517 @@ button.linkish {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ============================================================
+   Your agent asks you: the owner's inbox of approval requests
+   ============================================================ */
+.desk:has(.requests) {
+  grid-template-areas:
+    'note ledger'
+    'requests ledger'
+    'console ledger';
+  grid-template-rows: auto auto 1fr;
+}
+
+@media (max-width: 1080px) {
+  .desk:has(.requests) {
+    grid-template-areas: 'note' 'requests' 'console' 'ledger';
+  }
+}
+
+.requests {
+  grid-area: requests;
+  display: grid;
+  gap: 0.6rem;
+  padding: clamp(1.1rem, 2vw, 1.6rem);
+  border: 1px solid var(--act);
+  border-radius: 6px;
+  background: oklch(97.6% 0.012 262);
+  box-shadow: 0 16px 34px -26px oklch(35% 0.12 262 / 0.5);
+  animation: print-in 500ms var(--ease) backwards;
+}
+
+.requests h2 {
+  font-size: 1.15rem;
+  color: var(--act-hi);
+}
+
+.requests-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16rem);
+  gap: 0.6rem 1.2rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: oklch(99% 0.004 165);
+}
+
+.request p {
+  margin: 0;
+}
+
+.request-main {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.request-amount {
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.request-amount span {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.request-to {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.request-memo {
+  font-weight: 600;
+}
+
+.request-why {
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.request-why .label {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.request-side {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+}
+
+.request-verdict {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+}
+
+.request-verdict.warn {
+  color: var(--refuse);
+  font-weight: 600;
+}
+
+.request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.request.is-blocked {
+  border-color: var(--refuse);
+  background: var(--refuse-tint);
+}
+
+@media (max-width: 640px) {
+  .request {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Read-only view: the account's facts as a definition list. */
+.auditor-facts {
+  display: grid;
+  gap: 0.6rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  margin: 1.25rem 0 0.75rem;
+}
+.auditor-facts > div {
+  border-top: 1px solid var(--hair);
+  padding-top: 0.45rem;
+  min-width: 0;
+}
+.auditor-facts dt {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.auditor-facts dd {
+  margin: 0.15rem 0 0;
+  overflow-wrap: anywhere;
+}
+.auditor-facts dd.warn {
+  color: var(--refuse);
+  font-weight: 600;
+}
+.auditor-payees {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* The week's spending, under the ledger's title. */
+.week {
+  margin: 0 0 1rem;
+  padding: 0.75rem 0 0.9rem;
+  border-bottom: 1px solid var(--hair);
+}
+.week-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.week-sum {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+.week-plot {
+  position: relative;
+  margin-top: 0.4rem;
+}
+.week-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.week-axis {
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+.week-bar {
+  fill: var(--act);
+  transition: fill 160ms var(--ease);
+}
+.week-bar.is-hover {
+  fill: var(--act-hi);
+}
+.week-plot g:focus-visible {
+  outline: none;
+}
+.week-plot g:focus-visible .week-bar {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.week-day {
+  font-size: 9px;
+  fill: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.week-day.is-today {
+  fill: var(--ink);
+  font-weight: 700;
+}
+.week-tip {
+  position: absolute;
+  top: -0.25rem;
+  transform: translate(-50%, -100%);
+  display: grid;
+  gap: 0.05rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--r);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 2;
+}
+.week-payees {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+}
+.week-payees li {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: center;
+}
+.week-payee {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.week-meter {
+  height: 4px;
+  background: var(--hair);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.week-meter i {
+  display: block;
+  height: 100%;
+  background: var(--act);
+  border-radius: 2px;
+}
+.week-amt {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Rule templates on the issue form. */
+.templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.25rem 0 1rem;
+}
+.templates > .label {
+  grid-column: 1 / -1;
+}
+.template {
+  display: grid;
+  gap: 0.1rem;
+  align-content: start;
+  text-align: left;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+.template b {
+  font-size: 0.85rem;
+}
+.template span {
+  font-size: 0.75rem;
+  color: var(--ink-2);
+}
+.template:hover:not(:disabled) {
+  border-color: var(--act);
+}
+.template.is-on {
+  border-color: var(--act);
+  background: var(--act-tint);
+  box-shadow: inset 0 0 0 1px var(--act);
+}
+.template:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}
+
+/* Several accounts: a row of serials above the desk. */
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  margin: 0 0 1rem;
+}
+.accounts > .caps {
+  margin-right: 0.35rem;
+}
+.account-chip {
+  font: inherit;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+}
+button.account-chip {
+  cursor: pointer;
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
+}
+button.account-chip:hover:not(:disabled) {
+  border-color: var(--act);
+  background: var(--act-tint);
+}
+button.account-chip:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 2px;
+}
+.account-chip.is-current {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.account-chip.is-new {
+  border-style: dashed;
+  color: var(--act);
+}
+
+.copy-wide {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.copy-wide svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The hero's key word: a quiet marker band behind its lower half, laid once. */
+.hero-em {
+  font-style: normal;
+  background-image: linear-gradient(oklch(41% 0.14 262 / 0.2), oklch(41% 0.14 262 / 0.2));
+  background-repeat: no-repeat;
+  background-position: 0 calc(100% - 0.21em);
+  background-size: 100% 0.4em;
+  padding: 0 0.06em;
+  margin: 0 -0.06em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-em {
+    animation: hero-mark 900ms cubic-bezier(0.22, 1, 0.36, 1) 600ms both;
+  }
+  @keyframes hero-mark {
+    from {
+      background-size: 0% 0.4em;
+    }
+  }
+}
+
+/* Occasional tools under the account: folded by default. */
+.more-tools {
+  margin-top: 1rem;
+  border-top: 1px dashed var(--hair-2, var(--hair));
+  padding-top: 0.6rem;
+}
+.more-tools > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--act);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.more-tools > summary::-webkit-details-marker {
+  display: none;
+}
+.more-tools > summary::before {
+  content: '';
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms var(--ease);
+}
+.more-tools[open] > summary::before {
+  transform: rotate(45deg);
+}
+.more-tools > summary:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 3px;
+}
+.more-tools .for-agent {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* The month's report, folded under the week chart. */
+.report {
+  margin: 0 0 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--hair);
+  font-size: 0.85rem;
+}
+.report summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.25rem 0;
+}
+.report-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+.report select {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+}
+.report-sum {
+  margin: 0.25rem 0 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.report h3 {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: 0.75rem 0 0.25rem;
+  opacity: 0.75;
+}
+.report-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.report-lines li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.75rem;
+  padding: 0.2rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.report-key {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.report-n {
+  opacity: 0.7;
+}
+
+/* The rejection watch: refusals piling up, and a way to stop everything. */
+.watch {
+  margin: 1.25rem 0;
+  padding: 0.9rem 1.1rem;
+  border: 1.5px solid var(--refuse);
+  border-radius: 10px;
+  background: var(--refuse-tint);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+.watch p {
+  margin: 0;
+  max-width: 62ch;
+}
+.watch b {
+  color: var(--refuse);
+}
+.watch-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}

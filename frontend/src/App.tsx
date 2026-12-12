@@ -18,13 +18,18 @@ import {
   inputAda,
   lovelaceOf,
   readCapState,
+  readWindowState,
+  nextPaymentAt,
   rulesMatchChain,
   signMandate,
   createAnchor,
   findAnchor,
   revokeMandates,
+  requestApproval,
   readRulebook,
   setAgentFrozen,
+  isStopped,
+  stopAccount,
   strandedAt,
   sweepAgent,
   topUpAgent,
@@ -38,22 +43,31 @@ import {
   wordsMatchAgent,
 } from './chain/huar'
 import { agentAccountFile, download, recordFromFile } from './chain/export'
+import { viewFragment } from './chain/viewLink'
+import { freshIds, notify, notifyAsk, titleWith } from './chain/notify'
+import { watchAlarm } from './chain/watch'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
+import { answeredIn, type ApprovalRequest, openRequests, requestsFrom } from './chain/requests'
 import { stoppersOf } from './chain/rules'
 import { lookalikeOf } from './chain/lookalike'
 import { mandateCovers, type SignedMandate } from './chain/signedMandate'
 import { task } from './chain/activity'
 import { ConnectAgent } from './ui/ConnectAgent'
 import { ActivityDock } from './ui/ActivityDock'
+import { RequestsInbox } from './ui/Requests'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
-import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
+import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadParked, loadRecord, type Parked, type Payment, recordKey, type Ref, saveRecord, switchAccount } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
+import { MonthReport } from './ui/MonthReport'
+import { WINDOWS, windowKey } from './ui/pace'
+import { WeekChart } from './ui/WeekChart'
+import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
 import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
@@ -107,7 +121,7 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null }
+type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null; windowMs: number }
 
 /** How long a sent payment may take to show on chain before it counts as lost. */
 const SETTLE_MS = 15 * 60_000
@@ -142,6 +156,7 @@ const CODES: Record<string, Key> = {
   PROVIDER_LIMIT: 'err.providerLimit',
   PROVIDER_DOWN: 'err.providerDown',
   AGENT_FROZEN: 'err.agentFrozen',
+  ACCOUNT_FROZEN: 'err.accountFrozen',
   NO_FUNDS: 'err.noFunds',
   WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
@@ -194,6 +209,8 @@ export default function App() {
   const [agentAddress, setAgentAddress] = useState<string>('')
   const [agentKey, setAgentKey] = useState<string>('')
   const [capState, setCapState] = useState<CapState | null>(null)
+  // When the window rule lets the account pay again (0: now, or no window).
+  const [nextAt, setNextAt] = useState(0)
   const [supplier, setSupplier] = useState<string>('')
   const [attacker, setAttacker] = useState<string>('')
   const [rulesDrift, setRulesDrift] = useState(false)
@@ -245,6 +262,9 @@ export default function App() {
       .catch(() => undefined)
   }, [])
 
+  // Several accounts: the one in view, and the others parked in this browser.
+  const [parked, setParked] = useState<Parked[]>([])
+
   const persist = useCallback((r: AccountRecord) => {
     // Refused when another tab holds a newer account: show that one instead.
     setRecord(saveRecord(r) ? r : loadRecord(r.ownerKeyHash))
@@ -256,6 +276,7 @@ export default function App() {
     const k = recordKey(owner.keyHash)
     const on = (e: StorageEvent) => {
       if (e.key === k) setRecord(loadRecord(owner.keyHash))
+      if (e.key === `huar:v1:parked:${owner.keyHash}`) setParked(loadParked(owner.keyHash))
     }
     window.addEventListener('storage', on)
     return () => window.removeEventListener('storage', on)
@@ -263,6 +284,28 @@ export default function App() {
 
   const sweeping = useRef(false)
   const seenTxs = useRef(new Set<string>())
+  // Approval requests: every one seen on chain, and the ones a payment answered.
+  const seenAgentTxs = useRef(new Set<string>())
+  const asked = useRef(new Map<string, ApprovalRequest>())
+  const answered = useRef(new Set<string>())
+  const reqAccount = useRef<string | null>(null)
+  const [requests, setRequests] = useState<ApprovalRequest[]>([])
+  const notified = useRef<Set<string> | null>(null)
+  const [canAsk, setCanAsk] = useState(notifyAsk)
+  // The open requests' count in the tab's title, and a notification for each new
+  // one. Those already open when the page loads are counted, not announced.
+  useEffect(() => {
+    document.title = titleWith(requests.length)
+    const ids = requests.map((q) => q.id)
+    if (notified.current === null) {
+      notified.current = new Set(ids)
+      return
+    }
+    for (const id of freshIds(ids, notified.current)) {
+      const q = requests.find((x) => x.id === id)!
+      notify(t('notify.title'), t('notify.body', { x: fmtAda(q.lovelace) }) + (q.memo ? ` · ${q.memo}` : ''), id)
+    }
+  }, [requests, t])
   const refresh = useCallback(async (r: AccountRecord | null, o: OwnerWallet | null) => {
     try {
       if (o) setOwnerLovelace(lovelaceOf(await o.mesh.getBalance()))
@@ -289,15 +332,33 @@ export default function App() {
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
         const rb = await readRulebook(r, sc).catch(() => null)
-        setRulebook(rb ? { frozen: rb.frozen, pending: rb.pending } : null)
+        const stopped = !!u && isStopped(sc, u)
+        setRulebook(rb || stopped ? { frozen: !!rb?.frozen || stopped, stopped, legacy: !!rb?.frozen, pending: rb?.pending ?? null } : null)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
         // Payments the agent made outside this browser, or before the account
         // was restored here, are read back from the chain into the ledger.
         const sup = (await agentOf(supplierWords()).then((x) => x.address, () => ''))
-        const found = await chainTxs(sc.accountAddress, seenTxs.current)
-          .then((txs) => paymentsFromChain(txs, { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: [...(r.approved ?? []), { address: sup, label: 'console.supplier' }] }))
-          .catch(() => [])
+        const accTxs = await chainTxs(sc.accountAddress, seenTxs.current).catch(() => [])
+        const acctId = { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME }
+        for (const id of answeredIn(accTxs, acctId)) answered.current.add(id)
+        let found: ReturnType<typeof paymentsFromChain> = []
+        try {
+          found = paymentsFromChain(accTxs, { address: sc.accountAddress, policy: sc.accountHash, tokenName: ACCOUNT_TOKEN_NAME, approved: [...(r.approved ?? []), { address: sup, label: 'console.supplier' }] })
+        } catch {
+          found = []
+        }
+        // Requests the agent wrote on chain, read from its own address.
+        if (reqAccount.current !== sc.accountHash) {
+          reqAccount.current = sc.accountHash
+          asked.current = new Map()
+          seenAgentTxs.current = new Set()
+        }
+        if (agent.address) {
+          const agentTxs = await chainTxs(agent.address, seenAgentTxs.current).catch(() => [])
+          for (const q of requestsFrom(agentTxs, sc.accountHash, agent.address)) asked.current.set(q.id, q)
+        }
+        setRequests(openRequests([...asked.current.values()], answered.current, r.declinedRequests ?? [], Date.now()))
         if (found.length)
           setRecord((cur) => {
             if (!cur || cur.ownerKeyHash !== r.ownerKeyHash || cur.accountSeed?.txHash !== r.accountSeed?.txHash) return cur
@@ -309,6 +370,8 @@ export default function App() {
           })
         const st = u ? readCapState(u, sc.capHash) : null
         if (st) setCapState(st)
+        // Keep the later of the two: right after a payment the indexer may still show the one before.
+        if (u) setNextAt((cur) => Math.max(cur, nextPaymentAt(r, readWindowState(u, sc.winHash))))
       }
     } catch {
       // the next refresh tries again
@@ -352,7 +415,7 @@ export default function App() {
     setIssueError(null)
   }
 
-  async function issue({ cap, dep, fee, approved, cosign }: IssueTerms) {
+  async function issue({ cap, dep, fee, approved, cosign, windowMs }: IssueTerms) {
     if (!owner) return
     setIssueError(null)
     setCreating(true)
@@ -369,6 +432,7 @@ export default function App() {
             periodMs: WEEK_MS,
             ...(approved.length ? { approved } : {}),
             ...(cosign !== null ? { cosignLovelace: cosign.toString() } : {}),
+            ...(windowMs ? { windowMs } : {}),
             steps: {},
             status: 'draft',
             period: 0,
@@ -419,6 +483,7 @@ export default function App() {
     record: AccountRecord,
     memo: string,
     mandate?: SignedMandate,
+    answers?: string,
   ) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
@@ -430,12 +495,17 @@ export default function App() {
     }
     try {
       const out = await task(cosign ? 'task.payCosign' : mandate ? 'task.payMandate' : 'task.pay', cosign ? 1 : 0, () =>
-        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate),
+        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate, answers),
       )
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
         setCapState({ period: out.period, accSpend: out.accSpend })
+        setNextAt(out.nextAt)
         update({ status: 'paid', txHash: out.hash, cosigned: cosign || undefined, byMandate: mandate ? true : undefined })
+        if (answers) {
+          answered.current.add(answers)
+          setRequests((qs) => qs.filter((q) => q.id !== answers))
+        }
         setFlash((f) => f + 1)
       } else {
         update({ status: 'refused', rule: out.rule, reason: out.reason, after: out.after?.toString() })
@@ -452,6 +522,39 @@ export default function App() {
       setShudder((s) => s + 1)
     }
     refresh(r, owner)
+  }
+
+  /** The agent asks the owner, on chain, for a payment it cannot make alone. */
+  async function askOwner(payee: string, amount: bigint, memo: string, why: string): Promise<boolean> {
+    if (!record) return false
+    setError(null)
+    try {
+      const id = await task('task.request', 0, () => requestApproval(record, payee, amount, memo.trim() || undefined, why))
+      const q: ApprovalRequest = { id, at: Date.now(), payee, lovelace: amount, ...(memo.trim() ? { memo: memo.trim() } : {}), why }
+      asked.current.set(id, q)
+      setRequests((qs) => [q, ...qs.filter((x) => x.id !== id)])
+      return true
+    } catch (e) {
+      setError(friendly(e, t))
+      return false
+    }
+  }
+
+  /** The owner approves a request: the agent pays it with the owner's signature, naming the request. */
+  async function approveRequest(q: ApprovalRequest, label: string) {
+    if (!record || !owner) return
+    setSending(true)
+    try {
+      await payNow(q.payee, label, q.lovelace, true, record, q.memo ?? '', undefined, q.id)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  function declineRequest(id: string) {
+    if (!record) return
+    persist({ ...record, declinedRequests: [...(record.declinedRequests ?? []), id] })
+    setRequests((qs) => qs.filter((q) => q.id !== id))
   }
 
   async function addFunds(amount: bigint) {
@@ -579,25 +682,30 @@ export default function App() {
   }
 
   /**
-   * Freezes the agent, or lets it pay again. Freezing revokes every mandate in
-   * the same signature, so nothing the agent holds works while the rulebook's
-   * change waits for its window (about a minute).
+   * Freezes the account, or lets it pay again: one signature, in the next
+   * block. Freezing revokes every mandate in the same transaction. An account
+   * frozen the old way (the rulebook naming the owner, about a minute) is
+   * thawed, or finished, the old way.
    */
   async function freezeNow(frozen: boolean): Promise<boolean> {
     if (!record || !owner) return false
     setError(null)
-    const resume = rulebook?.pending?.frozen === frozen
-    const spent = frozen && !resume ? anchor : null
+    const legacy = !!rulebook?.pending && rulebook.pending.frozen !== rulebook.legacy ? true : !frozen && !!rulebook?.legacy && !rulebook.stopped
+    const spent = frozen && !legacy ? anchor : null
     try {
-      await task(frozen ? 'task.freeze' : 'task.thaw', resume ? 1 : 2, () =>
-        setAgentFrozen(record, owner, frozen, spent, () => undefined),
-      )
+      if (legacy) {
+        const resume = rulebook?.pending?.frozen === frozen
+        await task(frozen ? 'task.freeze' : 'task.thaw', resume ? 1 : 2, () => setAgentFrozen(record, owner, frozen, null, () => undefined))
+      } else {
+        await task(frozen ? 'task.freeze' : 'task.thaw', 1, () => stopAccount(record, owner, frozen, spent, () => undefined))
+      }
       if (spent) {
         const same = (m: SignedMandate) => m.revocable?.txHash === spent.txHash && m.revocable.outputIndex === spent.outputIndex
         persist({ ...record, mandates: (record.mandates ?? []).filter((m) => !same(m)) })
         setAnchor(null)
       }
-      setRulebook({ frozen, pending: null })
+      setRulebook((rb) => ({ frozen, stopped: legacy ? !!rb?.stopped : frozen, legacy: legacy ? frozen : !!rb?.legacy, pending: null }))
+      await refresh(record, owner)
       return true
     } catch (e) {
       setError(friendly(e, t))
@@ -619,6 +727,36 @@ export default function App() {
     persist(r)
     await refresh(r, owner)
     return true
+  }
+
+  useEffect(() => setParked(owner ? loadParked(owner.keyHash) : []), [owner])
+  const serialNow = useMemo(() => {
+    try {
+      return record && agentKey && record.status === 'open' ? serialOf(deriveScripts(record, agentKey).accountHash) : ''
+    } catch {
+      return ''
+    }
+  }, [record, agentKey])
+
+  /** Parks the account in view and shows `next`, or the issue form for a new one. */
+  function switchTo(next: Parked | null) {
+    if (!owner) return
+    const r = switchAccount(owner.keyHash, record && serialNow ? { record, serial: serialNow } : null, next)
+    setRecord(r)
+    setParked(loadParked(owner.keyHash))
+    setAccountLovelace(null)
+    setAccountRef(null)
+    setCapState(null)
+    setRulebook(null)
+    setRequests([])
+    setRulesDrift(false)
+    setStranded(0n)
+    setAgentLovelace(null)
+    setAgentAddress('')
+    setAgentKey('')
+    setSteps(stepsOf(r))
+    setError(null)
+    if (r) refresh(r, owner)
   }
 
   function startOver() {
@@ -699,6 +837,27 @@ export default function App() {
         </div>
       )}
 
+      {owner && (parked.length > 0 || view === 'open') && (
+        <nav className="accounts" aria-label={t('accounts.label')}>
+          <span className="caps">{t('accounts.label')}</span>
+          {view === 'open' && serialNow && (
+            <span className="account-chip is-current" aria-current="true">
+              {serialNow}
+            </span>
+          )}
+          {parked.map((p) => (
+            <button key={p.serial} type="button" className="account-chip" disabled={sending || creating} onClick={() => switchTo(p)}>
+              {p.serial}
+            </button>
+          ))}
+          {view === 'open' && (
+            <button type="button" className="account-chip is-new" disabled={sending || creating || !serialNow} onClick={() => switchTo(null)}>
+              {t('accounts.new')}
+            </button>
+          )}
+        </nav>
+      )}
+
       <main className="desk">
         {view === 'specimen' && <Specimen wallets={wallets} connecting={connecting} onConnect={connect} />}
         {view === 'issue' && owner && (
@@ -741,7 +900,14 @@ export default function App() {
             anchor={anchor}
             onRevoke={revokeNow}
             rulebook={rulebook}
+            nextAt={nextAt}
             onFreeze={freezeNow}
+            requests={requests}
+            canAskNotify={canAsk}
+            onAllowNotify={() => Notification.requestPermission().then(() => setCanAsk(notifyAsk()))}
+            onAsk={askOwner}
+            onApprove={approveRequest}
+            onDecline={declineRequest}
           />
         )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
@@ -787,14 +953,16 @@ function Specimen({
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA">
+            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA" intro>
               <span className="big">12.00</span>
               <span className="of">{t('open.weekShort', { cap: '20.00' })}</span>
             </Rosette>
           </div>
           <div className="note-copy">
             <h1 id="hero-title" className="wide hero">
-              {t('hero.title')}
+              {t('hero.title')
+                .split(/\*([^*]+)\*/)
+                .map((part, i) => (i % 2 ? <em key={i} className="hero-em">{part}</em> : part))}
             </h1>
             <p className="lede">{t('hero.lede')}</p>
             <div className="connect">
@@ -835,6 +1003,15 @@ function Specimen({
 // Connected, no account yet: issue one.
 // ============================================================
 
+/** Starting points for the rules: the owner still sees and can change every number. */
+const TEMPLATES = [
+  { id: 'buyer', cap: '20', dep: '60', fee: '3', cos: '10' },
+  { id: 'subs', cap: '10', dep: '30', fee: '2', cos: '5' },
+  { id: 'travel', cap: '50', dep: '100', fee: '3', cos: '25' },
+  // A relative's wallet: a low weekly cap, known payees only, and you co-sign anything sizeable.
+  { id: 'family', cap: '15', dep: '40', fee: '2', cos: '5' },
+] as const
+
 function Issue({
   owner,
   ownerLovelace,
@@ -868,6 +1045,7 @@ function Issue({
   const feeL = toLovelace(fee)
   const ours = hasMandateScripts()
   const [cos, setCos] = useState(record?.cosignLovelace ? inputAda(BigInt(record.cosignLovelace)) : '10')
+  const [win, setWin] = useState(record?.windowMs ?? 0)
   const cosL = toLovelace(cos)
   const [extra, setExtra] = useState<{ address: string; label: string }[]>(record?.approved?.filter((p) => p.address !== supplier) ?? [])
   const [draft, setDraft] = useState('')
@@ -880,7 +1058,7 @@ function Issue({
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const draftLike = draftOk ? lookalikeOf(draft, approved) : null
-  const rulesCount = ours ? 4 : 2
+  const rulesCount = (ours ? 4 : 2) + (win ? 1 : 0)
   const capBad = !capL || capL < ADA
   const depBad = !depL || depL < 5n * ADA
   const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
@@ -909,7 +1087,7 @@ function Issue({
             className="note-copy"
             onSubmit={(e) => {
               e.preventDefault()
-              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null })
+              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null, windowMs: win })
             }}
           >
             <h1 id="issue-title" className="wide title">
@@ -929,6 +1107,35 @@ function Issue({
                 <dd>{t('issue.role.ledger.d')}</dd>
               </div>
             </dl>
+            {!started && (
+              <div className="templates" role="radiogroup" aria-labelledby="templates-label">
+                <span className="label" id="templates-label">
+                  {t('tpl.label')}
+                </span>
+                {TEMPLATES.map((tp) => {
+                  const on = cap === tp.cap && dep === tp.dep && fee === tp.fee && (!ours || cos === tp.cos)
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={`template ${on ? 'is-on' : ''}`}
+                      disabled={creating}
+                      onClick={() => {
+                        setCap(tp.cap)
+                        setDep(tp.dep)
+                        setFee(tp.fee)
+                        setCos(tp.cos)
+                      }}
+                    >
+                      <b>{t(`tpl.${tp.id}` as Key)}</b>
+                      <span>{t(`tpl.${tp.id}.d` as Key, { cap: tp.cap, cos: tp.cos })}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="fields">
               <div className="field">
                 <label htmlFor="cap">{t('issue.cap')}</label>
@@ -999,6 +1206,17 @@ function Issue({
                   <AdaInput id="cos" value={cos} onChange={setCos} disabled={creating || started} invalid={cosL === null} />
                   <span className="hint">{t('issue.cosign.d')}</span>
                   {cosL !== null && capL !== null && cosL >= capL && <span className="hint warn">{t('issue.cosign.overCap')}</span>}
+                </div>
+                <div className="field">
+                  <span className="label" id="win-label">{t('issue.window')}</span>
+                  <div className="seg" role="radiogroup" aria-labelledby="win-label">
+                    {WINDOWS.map((w) => (
+                      <button key={w.ms} type="button" role="radio" aria-checked={win === w.ms} disabled={creating || started} onClick={() => setWin(w.ms)}>
+                        {t(w.key)}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="hint">{t('issue.window.d')}</span>
                 </div>
               </div>
             )}
@@ -1104,7 +1322,14 @@ function Open({
   anchor,
   onRevoke,
   rulebook,
+  nextAt,
   onFreeze,
+  requests,
+  canAskNotify,
+  onAllowNotify,
+  onAsk,
+  onApprove,
+  onDecline,
 }: {
   record: AccountRecord
   now: number
@@ -1131,11 +1356,19 @@ function Open({
   anchor: Ref | null
   onRevoke: () => Promise<boolean>
   rulebook: Rulebook | null
+  nextAt: number
   onFreeze: (frozen: boolean) => Promise<boolean>
+  requests: ApprovalRequest[]
+  canAskNotify: boolean
+  onAllowNotify: () => void
+  onAsk: (payee: string, amount: bigint, memo: string, why: string) => Promise<boolean>
+  onApprove: (q: ApprovalRequest, label: string) => Promise<void>
+  onDecline: (id: string) => void
 }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const cap = BigInt(record.capLovelace)
   const cosignAt = record.cosignLovelace ? BigInt(record.cosignLovelace) : null
+  const clock = (ms: number) => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(ms)
   const approvedList = record.approved ?? []
   const labelOf = (l: string) => (l.startsWith('console.') ? t(l as Key) : l)
   const scripts = useMemo(() => (agentKey ? deriveScripts(record, agentKey) : null), [record, agentKey])
@@ -1185,7 +1418,7 @@ function Open({
     ? stoppersOf({ payee: attacker, lovelace: attackAmount, approved: approvedList, spent, cap, cosignAt })
     : []
   const frozen = !!rulebook?.frozen
-  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'frozen' | 'cosign' | 'ok' = !hasKey
+  const verdict: 'nokey' | 'fuel' | 'enter' | 'min' | 'over' | 'payee' | 'frozen' | 'wait' | 'cosign' | 'ok' = !hasKey
     ? 'nokey'
     : noFuel
     ? 'fuel'
@@ -1199,6 +1432,8 @@ function Open({
         ? 'payee'
         : frozen
           ? 'frozen'
+          : now < nextAt
+          ? 'wait'
           : needsOwner
           ? 'cosign'
           : 'ok'
@@ -1211,6 +1446,37 @@ function Open({
   // A payment, a deposit and a close all spend the account's one output: only
   // one of them can be in flight, or the second spends an output that is gone.
   const [freezing, setFreezing] = useState(false)
+  const [asking, setAsking] = useState(false)
+  // The rejection watch: several refusals in an hour, and the account not frozen.
+  const watchKey = `huar:v1:watch:${record.ownerKeyHash}:${record.accountSeed?.txHash ?? ''}`
+  const [watchSince, setWatchSince] = useState(() => Number(localStorage.getItem(watchKey) ?? 0))
+  const alarm = rulebook?.frozen ? null : watchAlarm(record.payments ?? [], now, watchSince)
+  const told = useRef(0)
+  useEffect(() => {
+    if (!alarm || alarm.last <= told.current) return
+    told.current = alarm.last
+    notify(t('watch.title', { n: alarm.count }), t('watch.notify'), 'huar-watch')
+  }, [alarm, t])
+  const allFine = () => {
+    const at = Date.now()
+    localStorage.setItem(watchKey, String(at))
+    setWatchSince(at)
+  }
+  // The agent leaves the payment for the owner to approve later, from any browser.
+  const askButton = (why: string) => (
+    <button
+      type="button"
+      className="btn ghost"
+      disabled={!canSend || asking}
+      onClick={async () => {
+        if (!amountL) return
+        setAsking(true)
+        await onAsk(payee, amountL, memo, why).finally(() => setAsking(false))
+      }}
+    >
+      {asking ? t('request.asking') : t('request.ask')}
+    </button>
+  )
   const accountBusy = busy || depBusy || closeBusy
   const [words, setWords] = useState('')
   const [memo, setMemo] = useState('')
@@ -1229,6 +1495,12 @@ function Open({
     el.classList.remove('sheen')
     void el.offsetWidth
     el.classList.add('sheen')
+    // The paid amount leaves the rosette for its new stub in the ledger.
+    const rosette = el.querySelector('.rosette')
+    requestAnimationFrame(() => {
+      const stub = document.querySelector('.stubs > li')
+      if (rosette && stub) flowBetween(rosette, stub, getComputedStyle(el).getPropertyValue('--act').trim() || '#2c4aa0')
+    })
   }, [flash])
 
   return (
@@ -1318,6 +1590,15 @@ function Open({
                   </dd>
                 </div>
               )}
+              {!!record.windowMs && (
+                <div>
+                  <dt>{t('rule.window')}</dt>
+                  <dd>
+                    {t('rule.window.d', { w: t(windowKey(record.windowMs)) })}
+                    {now < nextAt && <> {t('rule.window.next', { at: clock(nextAt) })}</>}
+                  </dd>
+                </div>
+              )}
               {(approvedList.length === 0 || cosignAt === null) && (
                 <div className="unset">
                   <dt>{t('rule.unset')}</dt>
@@ -1400,16 +1681,19 @@ function Open({
               </a>
             </div>
             {scripts && (
-              <p className="hint addr">
-                {t('open.address')} <AddrLink address={scripts.accountAddress} />
-                <span className="block warn-line">{t('open.address.warn')}</span>
-              </p>
-            )}
-            {scripts && (
-              <div className="for-agent">
+              // Used now and then: kept folded so the everyday controls lead. Open
+              // while the agent key is missing here, since paying needs it.
+              <details className="more-tools" open={!hasKey}>
+                <summary>{t('more.title')}</summary>
+                <p className="hint addr">
+                  {t('open.address')} <AddrLink address={scripts.accountAddress} />
+                  <span className="block warn-line">{t('open.address.warn')}</span>
+                </p>
+                <div className="for-agent">
                 <p className="hint">
                   <strong>{t('export.title')}</strong> {t('export.d')}
                 </p>
+                <p className="hint">{t('view.linkD')}</p>
                 <div className="for-agent-actions">
                   <ConnectAgent
                     serial={serial}
@@ -1424,6 +1708,7 @@ function Open({
                   >
                     {t('export.file')}
                   </button>
+                  <Copy text={`${location.origin}/${viewFragment(agentAccountFile(record, { ...scripts, agentAddress }, serial))}`} label={t('view.link')} visible done={t('view.copied')} />
                   {hasKey ? (
                     <span className="hint">
                       {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
@@ -1459,11 +1744,46 @@ function Open({
                     </form>
                   )}
                 </div>
-              </div>
+                </div>
+              </details>
             )}
           </div>
         </div>
       </section>
+
+      {alarm && (
+        <section className="watch" role="alert" aria-labelledby="watch-title">
+          <p>
+            <b id="watch-title">{t('watch.title', { n: alarm.count })}</b> {t('watch.d')}
+          </p>
+          <div className="watch-actions">
+            <button type="button" className="btn small danger" disabled={accountBusy || freezing} onClick={async () => {
+              setFreezing(true)
+              await onFreeze(true).finally(() => setFreezing(false))
+            }}>
+              {freezing ? t('freeze.busy', { wallet: ownerName }) : t('freeze.do')}
+            </button>
+            <button type="button" className="btn small ghost" onClick={allFine}>
+              {t('watch.fine')}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <RequestsInbox
+        requests={requests}
+        spent={spent}
+        cap={cap}
+        approved={approvedList.length > 0 ? approvedList : supplierAddr ? [{ address: supplierAddr, label: 'console.supplier' }] : []}
+        restricted={approvedList.length > 0}
+        labelOf={labelOf}
+        walletName={ownerName}
+        disabled={accountBusy}
+        onApprove={onApprove}
+        onDecline={onDecline}
+        canAskNotify={canAskNotify}
+        onAllowNotify={onAllowNotify}
+      />
 
       <section className="console" aria-labelledby="console-title">
         <div className="console-head">
@@ -1579,7 +1899,12 @@ function Open({
             )}
             {verdict === 'frozen' && (
               <>
-                <b>{t('console.frozen')}</b> {t('console.frozen.d', { wallet: ownerName })}
+                <b>{t('console.frozen')}</b> {rulebook?.stopped ? t('console.stopped.d') : t('console.frozen.d', { wallet: ownerName })}
+              </>
+            )}
+            {verdict === 'wait' && (
+              <>
+                <b>{t('console.wait', { at: clock(nextAt) })}</b> {t('console.wait.d', { w: t(windowKey(record.windowMs ?? 0)) })}
               </>
             )}
             {verdict === 'cosign' && (
@@ -1596,9 +1921,12 @@ function Open({
           </div>
           <div className="console-actions">
             {verdict === 'frozen' ? (
-              <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
-                <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
-              </button>
+              <>
+                {!rulebook?.stopped && <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
+                  <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
+                </button>}
+                {askButton(t('request.why.frozen'))}
+              </>
             ) : verdict === 'cosign' ? (
               <>
                 {cover && (
@@ -1610,6 +1938,7 @@ function Open({
                 <button type="button" className={`btn ${cover ? 'ghost' : ''}`} disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
                   <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
                 </button>
+                {askButton(t('request.why.cosign', { x: fmtAda(cosignAt ?? 0n) }))}
                 <button type="button" className="btn ghost" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, false, memo)}>
                   {t('console.withoutMe')}
                 </button>
@@ -1656,7 +1985,18 @@ function Open({
         </div>
       </section>
 
-      <Ledger payments={record.payments} cap={cap} exportName={`huar-${serial}-ledger`} />
+      <Ledger
+        payments={record.payments}
+        cap={cap}
+        windowMs={record.windowMs}
+        exportName={`huar-${serial}-ledger`}
+        chart={
+          <>
+            <WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />
+            <MonthReport payments={record.payments} serial={serial} labelOf={labelOf} />
+          </>
+        }
+      />
     </>
   )
 }
@@ -1665,7 +2005,9 @@ function Open({
  * The outcome of the payment just sent, where it was sent from: paid, refused
  * by a rule on chain, or never sent. The ledger keeps the full stub.
  */
-type Rulebook = { frozen: boolean; pending: { frozen: boolean; at: number } | null }
+// frozen: either way. stopped: the account's fee cap is the stop (one signature, at once).
+// legacy: the rulebook names the owner instead of the agent (how accounts froze before).
+type Rulebook = { frozen: boolean; stopped: boolean; legacy: boolean; pending: { frozen: boolean; at: number } | null }
 
 /**
  * The agent's freeze switch. Frozen, the rulebook names the owner instead of

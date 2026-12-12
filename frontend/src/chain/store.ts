@@ -2,7 +2,7 @@ import type { SignedMandate } from './signedMandate'
 
 export type Ref = { txHash: string; outputIndex: number }
 
-export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'balance' | 'fuel' | 'ledger' | 'notsent'
+export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'window' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
 export type PaymentStatus = 'signing' | 'paid' | 'refused'
 
@@ -46,6 +46,8 @@ export type AccountRecord = {
   approved?: { address: string; label: string }[]
   /** Above this many lovelace the owner co-signs. Absent without cosign_above. */
   cosignLovelace?: string
+  /** At most one payment per this many ms (spending_window). Absent without it. */
+  windowMs?: number
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref
@@ -67,6 +69,8 @@ export type AccountRecord = {
   sent?: { step: 'launch' | 'mint' | 'deposit'; hash: string; seed?: Ref }
   /** Mandates the owner signed for this account (spec §5.2). */
   mandates?: SignedMandate[]
+  /** Approval requests the owner declined in this browser (request tx hashes). */
+  declinedRequests?: string[]
   status: 'draft' | 'creating' | 'open' | 'closed'
   period: number
   accSpend: string
@@ -96,6 +100,8 @@ export function saveRecord(r: AccountRecord): boolean {
   if (cur && cur.createdAt > r.createdAt) return false
   const forgotten = Number(localStorage.getItem(forgotKey(r.ownerKeyHash)) ?? 0)
   if (r.createdAt <= forgotten) return false
+  // A tab still showing an account the owner switched away from does not bring it back.
+  if (loadParked(r.ownerKeyHash).some((p) => sameAccount(p.record, r))) return false
   localStorage.setItem(key(r.ownerKeyHash), JSON.stringify(r))
   return true
 }
@@ -133,4 +139,41 @@ export function archivedTwin(r: AccountRecord): AccountRecord | null {
   } catch {
     return null
   }
+}
+
+// ------------------------------------------------------------
+// Several accounts per owner: one in view, the others parked.
+// ------------------------------------------------------------
+
+const parkedKey = (ownerKeyHash: string) => `huar:v1:parked:${ownerKeyHash}`
+
+/** An open account the owner switched away from, with the serial to show it by. */
+export type Parked = { record: AccountRecord; serial: string }
+
+const sameAccount = (a: AccountRecord, b: AccountRecord) =>
+  !!a.accountSeed && a.accountSeed.txHash === b.accountSeed?.txHash && a.accountSeed.outputIndex === b.accountSeed?.outputIndex
+
+export function loadParked(ownerKeyHash: string): Parked[] {
+  try {
+    const raw = localStorage.getItem(parkedKey(ownerKeyHash))
+    return raw ? (JSON.parse(raw) as Parked[]) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Puts the account in view away and brings `next` (a parked account, or none to
+ * issue a new one) into view. Only an open account is parked: a draft has no
+ * money on chain to come back to. Returns the record now in view.
+ */
+export function switchAccount(ownerKeyHash: string, current: Parked | null, next: Parked | null): AccountRecord | null {
+  let list = loadParked(ownerKeyHash)
+  if (next) list = list.filter((p) => !sameAccount(p.record, next.record))
+  if (current && current.record.status === 'open') list = [...list.filter((p) => !sameAccount(p.record, current.record)), current]
+  localStorage.setItem(parkedKey(ownerKeyHash), JSON.stringify(list))
+  localStorage.removeItem(forgotKey(ownerKeyHash))
+  if (next) localStorage.setItem(key(ownerKeyHash), JSON.stringify(next.record))
+  else localStorage.removeItem(key(ownerKeyHash))
+  return next?.record ?? null
 }
