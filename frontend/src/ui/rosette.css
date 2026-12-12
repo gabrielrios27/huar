@@ -149,3 +149,26 @@
   text-wrap: balance;
   line-height: 1.25;
 }
+
+/* The snowmelt ornament: over the rosette, never in the way of a pointer. */
+.rosette .snowmelt {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: var(--ink);
+}
+/* While the flake forms over it, the number steps back; it returns with the water. */
+.rosette .rosette-center,
+.rosette .flower,
+.rosette .micro {
+  transition: opacity 600ms var(--ease);
+}
+.rosette[data-melt='flake'] .rosette-center {
+  opacity: 0.1;
+}
+.rosette[data-melt='flake'] .flower,
+.rosette[data-melt='flake'] .micro {
+  opacity: 0.25;
+}

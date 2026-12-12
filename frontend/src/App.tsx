@@ -59,6 +59,8 @@ import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
 import { WeekChart } from './ui/WeekChart'
+import { ParticleUnderline } from './ui/ParticleUnderline'
+import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
 import { toLovelace } from './ui/amount'
 import { AdaInput, AddrLink, Copy, Frame, short, TxLink } from './ui/parts'
@@ -249,6 +251,9 @@ export default function App() {
       .then((a) => setAttacker(a.address))
       .catch(() => undefined)
   }, [])
+
+  // Several accounts: the one in view, and the others parked in this browser.
+  const [parked, setParked] = useState<Parked[]>([])
 
   const persist = useCallback((r: AccountRecord) => {
     // Refused when another tab holds a newer account: show that one instead.
@@ -704,8 +709,6 @@ export default function App() {
     return true
   }
 
-  // Several accounts: the one in view, and the others parked in this browser.
-  const [parked, setParked] = useState<Parked[]>([])
   useEffect(() => setParked(owner ? loadParked(owner.keyHash) : []), [owner])
   const serialNow = useMemo(() => {
     try {
@@ -929,14 +932,16 @@ function Specimen({
         </div>
         <div className="note-body">
           <div className="note-rosette">
-            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA">
+            <Rosette spent={0.6} tone="specimen" label="12 / 20 ADA" intro>
               <span className="big">12.00</span>
               <span className="of">{t('open.weekShort', { cap: '20.00' })}</span>
             </Rosette>
           </div>
           <div className="note-copy">
             <h1 id="hero-title" className="wide hero">
-              {t('hero.title')}
+              {t('hero.title')
+                .split(/\*([^*]+)\*/)
+                .map((part, i) => (i % 2 ? <ParticleUnderline key={i}>{part}</ParticleUnderline> : part))}
             </h1>
             <p className="lede">{t('hero.lede')}</p>
             <div className="connect">
@@ -1435,6 +1440,12 @@ function Open({
     el.classList.remove('sheen')
     void el.offsetWidth
     el.classList.add('sheen')
+    // The paid amount leaves the rosette for its new stub in the ledger.
+    const rosette = el.querySelector('.rosette')
+    requestAnimationFrame(() => {
+      const stub = document.querySelector('.stubs > li')
+      if (rosette && stub) flowBetween(rosette, stub, getComputedStyle(el).getPropertyValue('--act').trim() || '#2c4aa0')
+    })
   }, [flash])
 
   return (
@@ -1606,13 +1617,15 @@ function Open({
               </a>
             </div>
             {scripts && (
-              <p className="hint addr">
-                {t('open.address')} <AddrLink address={scripts.accountAddress} />
-                <span className="block warn-line">{t('open.address.warn')}</span>
-              </p>
-            )}
-            {scripts && (
-              <div className="for-agent">
+              // Used now and then: kept folded so the everyday controls lead. Open
+              // while the agent key is missing here, since paying needs it.
+              <details className="more-tools" open={!hasKey}>
+                <summary>{t('more.title')}</summary>
+                <p className="hint addr">
+                  {t('open.address')} <AddrLink address={scripts.accountAddress} />
+                  <span className="block warn-line">{t('open.address.warn')}</span>
+                </p>
+                <div className="for-agent">
                 <p className="hint">
                   <strong>{t('export.title')}</strong> {t('export.d')}
                 </p>
@@ -1661,7 +1674,8 @@ function Open({
                     </form>
                   )}
                 </div>
-              </div>
+                </div>
+              </details>
             )}
           </div>
         </div>

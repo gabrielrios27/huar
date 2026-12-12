@@ -1,6 +1,7 @@
-import { useId, useMemo, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 
 import { rosette, wedge, wovenBand } from './guilloche'
+import { type MeltPhase, Snowmelt } from './Snowmelt'
 import { useTween } from './useTween'
 import './rosette.css'
 
@@ -15,11 +16,14 @@ type Props = {
   label: string
   /** The account serial, engraved in the edge ring. */
   serial?: string
+  /** Plays the snowmelt ornament once over the rosette. */
+  intro?: boolean
 }
 
 const C = 200
 
-export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, children, label, serial }: Props) {
+export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, children, label, serial, intro }: Props) {
+  const [melt, setMelt] = useState<MeltPhase>('idle')
   const id = useId().replace(/:/g, '')
   const band = useMemo(() => wovenBand(C, C, 166, 11, 40, 6), [])
   const band2 = useMemo(() => wovenBand(C, C, 140, 5, 60, 4), [])
@@ -46,7 +50,7 @@ export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, childre
   const ny = C - 166 * Math.cos(needle * Math.PI * 2)
 
   return (
-    <figure className={`rosette tone-${tone}`} aria-label={label} data-shudder={shudder > 0 ? 'on' : undefined}>
+    <figure className={`rosette tone-${tone}`} aria-label={label} data-shudder={shudder > 0 ? 'on' : undefined} data-melt={melt === 'flake' ? 'flake' : undefined}>
       <svg viewBox="0 0 400 400" role="img" aria-hidden="true" key={shudder}>
         <defs>
           <mask id={`spent-${id}`}>
@@ -106,6 +110,7 @@ export function Rosette({ spent, preview = 0, tone = 'ink', shudder = 0, childre
           </g>
         )}
       </svg>
+      {intro && <Snowmelt spent={spent} onPhase={setMelt} />}
       <figcaption className="rosette-center">{children}</figcaption>
     </figure>
   )

@@ -1809,7 +1809,7 @@ button.linkish {
   font-size: 0.72rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  opacity: 0.7;
+  color: var(--ink-2);
 }
 .auditor-facts dd {
   margin: 0.15rem 0 0;
@@ -1874,13 +1874,12 @@ button.linkish {
 }
 .week-day {
   font-size: 9px;
-  fill: var(--ink);
-  opacity: 0.62;
+  fill: var(--ink-2);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .week-day.is-today {
-  opacity: 1;
+  fill: var(--ink);
   font-weight: 700;
 }
 .week-tip {
@@ -1962,7 +1961,7 @@ button.linkish {
 }
 .template span {
   font-size: 0.75rem;
-  opacity: 0.75;
+  color: var(--ink-2);
 }
 .template:hover:not(:disabled) {
   border-color: var(--act);
@@ -2030,4 +2029,59 @@ button.account-chip:focus-visible {
 .copy-wide svg {
   width: 14px;
   height: 14px;
+}
+
+/* A word underlined by particles (ParticleUnderline). */
+.pu {
+  position: relative;
+  display: inline-block;
+}
+.pu-line {
+  position: absolute;
+  left: -0.04em;
+  top: 0;
+  width: calc(100% + 0.08em);
+  height: calc(100% + 0.22em);
+  pointer-events: none;
+  color: var(--act);
+}
+
+/* Occasional tools under the account: folded by default. */
+.more-tools {
+  margin-top: 1rem;
+  border-top: 1px dashed var(--hair-2, var(--hair));
+  padding-top: 0.6rem;
+}
+.more-tools > summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--act);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.more-tools > summary::-webkit-details-marker {
+  display: none;
+}
+.more-tools > summary::before {
+  content: '';
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 160ms var(--ease);
+}
+.more-tools[open] > summary::before {
+  transform: rotate(45deg);
+}
+.more-tools > summary:focus-visible {
+  outline: 2px solid var(--act);
+  outline-offset: 3px;
+}
+.more-tools .for-agent {
+  border-top: 0;
+  padding-top: 0;
 }
