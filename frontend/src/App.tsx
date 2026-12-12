@@ -53,7 +53,7 @@ import { ActivityDock } from './ui/ActivityDock'
 import { RequestsInbox } from './ui/Requests'
 import { AttackDemo, type Stopper } from './ui/AttackDemo'
 import { MandatePanel, type MandateTerms } from './ui/MandatePanel'
-import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadRecord, type Payment, recordKey, type Ref, saveRecord } from './chain/store'
+import { archiveRecord, archivedTwin, type AccountRecord, forgetRecord, loadParked, loadRecord, type Parked, type Payment, recordKey, type Ref, saveRecord, switchAccount } from './chain/store'
 import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet } from './chain/wallet'
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
@@ -261,6 +261,7 @@ export default function App() {
     const k = recordKey(owner.keyHash)
     const on = (e: StorageEvent) => {
       if (e.key === k) setRecord(loadRecord(owner.keyHash))
+      if (e.key === `huar:v1:parked:${owner.keyHash}`) setParked(loadParked(owner.keyHash))
     }
     window.addEventListener('storage', on)
     return () => window.removeEventListener('storage', on)
@@ -703,6 +704,38 @@ export default function App() {
     return true
   }
 
+  // Several accounts: the one in view, and the others parked in this browser.
+  const [parked, setParked] = useState<Parked[]>([])
+  useEffect(() => setParked(owner ? loadParked(owner.keyHash) : []), [owner])
+  const serialNow = useMemo(() => {
+    try {
+      return record && agentKey && record.status === 'open' ? serialOf(deriveScripts(record, agentKey).accountHash) : ''
+    } catch {
+      return ''
+    }
+  }, [record, agentKey])
+
+  /** Parks the account in view and shows `next`, or the issue form for a new one. */
+  function switchTo(next: Parked | null) {
+    if (!owner) return
+    const r = switchAccount(owner.keyHash, record && serialNow ? { record, serial: serialNow } : null, next)
+    setRecord(r)
+    setParked(loadParked(owner.keyHash))
+    setAccountLovelace(null)
+    setAccountRef(null)
+    setCapState(null)
+    setRulebook(null)
+    setRequests([])
+    setRulesDrift(false)
+    setStranded(0n)
+    setAgentLovelace(null)
+    setAgentAddress('')
+    setAgentKey('')
+    setSteps(stepsOf(r))
+    setError(null)
+    if (r) refresh(r, owner)
+  }
+
   function startOver() {
     if (!owner) return
     // The old account's ledger and agent key stay in the archive, not in sight.
@@ -779,6 +812,27 @@ export default function App() {
         <div className="alert" role="alert">
           <b>{t('drift.title')}</b> {t('drift.d')}
         </div>
+      )}
+
+      {owner && (parked.length > 0 || view === 'open') && (
+        <nav className="accounts" aria-label={t('accounts.label')}>
+          <span className="caps">{t('accounts.label')}</span>
+          {view === 'open' && serialNow && (
+            <span className="account-chip is-current" aria-current="true">
+              {serialNow}
+            </span>
+          )}
+          {parked.map((p) => (
+            <button key={p.serial} type="button" className="account-chip" disabled={sending || creating} onClick={() => switchTo(p)}>
+              {p.serial}
+            </button>
+          ))}
+          {view === 'open' && (
+            <button type="button" className="account-chip is-new" disabled={sending || creating || !serialNow} onClick={() => switchTo(null)}>
+              {t('accounts.new')}
+            </button>
+          )}
+        </nav>
       )}
 
       <main className="desk">
@@ -923,6 +977,13 @@ function Specimen({
 // Connected, no account yet: issue one.
 // ============================================================
 
+/** Starting points for the rules: the owner still sees and can change every number. */
+const TEMPLATES = [
+  { id: 'buyer', cap: '20', dep: '60', fee: '3', cos: '10' },
+  { id: 'subs', cap: '10', dep: '30', fee: '2', cos: '5' },
+  { id: 'travel', cap: '50', dep: '100', fee: '3', cos: '25' },
+] as const
+
 function Issue({
   owner,
   ownerLovelace,
@@ -1017,6 +1078,35 @@ function Issue({
                 <dd>{t('issue.role.ledger.d')}</dd>
               </div>
             </dl>
+            {!started && (
+              <div className="templates" role="radiogroup" aria-labelledby="templates-label">
+                <span className="label" id="templates-label">
+                  {t('tpl.label')}
+                </span>
+                {TEMPLATES.map((tp) => {
+                  const on = cap === tp.cap && dep === tp.dep && fee === tp.fee && (!ours || cos === tp.cos)
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={`template ${on ? 'is-on' : ''}`}
+                      disabled={creating}
+                      onClick={() => {
+                        setCap(tp.cap)
+                        setDep(tp.dep)
+                        setFee(tp.fee)
+                        setCos(tp.cos)
+                      }}
+                    >
+                      <b>{t(`tpl.${tp.id}` as Key)}</b>
+                      <span>{t(`tpl.${tp.id}.d` as Key, { cap: tp.cap, cos: tp.cos })}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="fields">
               <div className="field">
                 <label htmlFor="cap">{t('issue.cap')}</label>
@@ -1535,7 +1625,7 @@ function Open({
                   >
                     {t('export.file')}
                   </button>
-                  <Copy text={`${location.origin}/${viewFragment(agentAccountFile(record, { ...scripts, agentAddress }, serial))}`} label={t('view.link')} />
+                  <Copy text={`${location.origin}/${viewFragment(agentAccountFile(record, { ...scripts, agentAddress }, serial))}`} label={t('view.link')} visible done={t('view.copied')} />
                   {hasKey ? (
                     <span className="hint">
                       {t('export.key')} <Copy text={record.agentWords.join(' ')} label={t('export.keyCopy')} />
