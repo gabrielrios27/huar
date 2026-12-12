@@ -252,6 +252,9 @@ export default function App() {
       .catch(() => undefined)
   }, [])
 
+  // Several accounts: the one in view, and the others parked in this browser.
+  const [parked, setParked] = useState<Parked[]>([])
+
   const persist = useCallback((r: AccountRecord) => {
     // Refused when another tab holds a newer account: show that one instead.
     setRecord(saveRecord(r) ? r : loadRecord(r.ownerKeyHash))
@@ -706,8 +709,6 @@ export default function App() {
     return true
   }
 
-  // Several accounts: the one in view, and the others parked in this browser.
-  const [parked, setParked] = useState<Parked[]>([])
   useEffect(() => setParked(owner ? loadParked(owner.keyHash) : []), [owner])
   const serialNow = useMemo(() => {
     try {

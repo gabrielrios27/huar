@@ -23,7 +23,9 @@ export type MeltPhase = 'idle' | 'flake' | 'water'
 export function Snowmelt({ spent, onPhase }: { spent: number; onPhase?: (p: MeltPhase) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const phase = useRef(onPhase)
-  phase.current = onPhase
+  useEffect(() => {
+    phase.current = onPhase
+  }, [onPhase])
 
   useEffect(() => {
     const canvas = ref.current

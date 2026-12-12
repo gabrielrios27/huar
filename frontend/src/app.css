@@ -1809,7 +1809,7 @@ button.linkish {
   font-size: 0.72rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  opacity: 0.7;
+  color: var(--ink-2);
 }
 .auditor-facts dd {
   margin: 0.15rem 0 0;
@@ -1874,13 +1874,12 @@ button.linkish {
 }
 .week-day {
   font-size: 9px;
-  fill: var(--ink);
-  opacity: 0.62;
+  fill: var(--ink-2);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .week-day.is-today {
-  opacity: 1;
+  fill: var(--ink);
   font-weight: 700;
 }
 .week-tip {
@@ -1962,7 +1961,7 @@ button.linkish {
 }
 .template span {
   font-size: 0.75rem;
-  opacity: 0.75;
+  color: var(--ink-2);
 }
 .template:hover:not(:disabled) {
   border-color: var(--act);
