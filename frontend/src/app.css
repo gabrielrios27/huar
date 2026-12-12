@@ -1679,6 +1679,11 @@ button.linkish {
   box-shadow: 0 30px 60px -30px oklch(30% 0.06 176 / 0.55);
 }
 
+/* The hero's wallet buttons share the name: a closed dialog stays hidden. */
+dialog.connect:not([open]) {
+  display: none;
+}
+
 .connect::backdrop {
   background: oklch(31% 0.058 176 / 0.35);
   backdrop-filter: blur(2px);
