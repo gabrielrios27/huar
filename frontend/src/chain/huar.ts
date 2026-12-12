@@ -48,6 +48,7 @@ import {
 } from '@meshsdk/core'
 import { phase, settle } from './activity'
 import { answerMetadata, REQUEST_LABEL, requestMetadata } from './requests'
+import { BILLING_ADDRESS, type PlanId, priceOf, SUBSCRIPTION_LABEL, subscriptionMetadata } from './subscription'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
 import { cosignAboveScript, payeeAllowListScript } from './mandate'
@@ -1337,6 +1338,23 @@ export async function requestApproval(r: AccountRecord, payee: string, lovelace:
   phase('block', built.txHash)
   await waitForTx(built.txHash).finally(settle)
   return built.txHash
+}
+
+// ---------- the plan ----------
+
+/**
+ * Pays a month of a plan from the owner's wallet to Hunuc's address, with the
+ * plan, the month, the account count and the owner in the metadata. The app
+ * reads it back from the chain (see subscription.ts); nothing on chain depends on it.
+ */
+export async function payPlan(owner: OwnerWallet, plan: PlanId, accounts: number, period: string, onSigned: (h: string) => void): Promise<string> {
+  if (!BILLING_ADDRESS) throw new Error('NO_BILLING')
+  await assertSameOwner(owner)
+  const parts = [
+    output({ address: BILLING_ADDRESS, value: { lovelace: priceOf(plan, accounts) } }),
+    metadata({ metadataLabel: SUBSCRIPTION_LABEL, value: subscriptionMetadata(plan, period, accounts, owner.keyHash) }),
+  ]
+  return (await run(parts, owner, onSigned)).hash
 }
 
 // ---------- formatting ----------

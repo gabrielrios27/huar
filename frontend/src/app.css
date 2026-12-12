@@ -2360,3 +2360,140 @@ button.account-chip:focus-visible {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
+
+/* ============================================================
+   Plans: what a month of Pro or Business adds, paid on chain
+   ============================================================ */
+.plan-chip {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.plan-chip:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.plan-chip.is-paid {
+  border-color: var(--act);
+  background: var(--act-tint);
+  color: var(--act-hi);
+  font-weight: 600;
+}
+
+.connect.plans {
+  width: min(60rem, calc(100vw - 2rem));
+}
+
+.plans-why {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border-left: 3px solid var(--act);
+  background: var(--act-tint);
+  font-weight: 600;
+}
+
+.plan-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-card {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  padding: 0.9rem;
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: oklch(98.5% 0.006 165);
+}
+
+.plan-card.is-pick {
+  border-color: var(--ink);
+}
+
+.plan-card.is-current {
+  box-shadow: inset 0 0 0 2px var(--act);
+}
+
+.plan-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.plan-price {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.plan-price b {
+  color: var(--ink);
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-gets {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding-left: 1rem;
+  font-size: 0.875rem;
+}
+
+.plan-accounts {
+  display: grid;
+  grid-template-columns: auto 4.5rem;
+  justify-content: start;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.plan-accounts .hint {
+  grid-column: 1 / -1;
+}
+
+.plan-accounts input {
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r);
+  background: var(--paper);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card .btn {
+  justify-self: start;
+}
+
+.pro-locked-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+
+.pro-tag {
+  padding: 0 0.4rem;
+  border: 1px solid var(--act);
+  border-radius: 999px;
+  color: var(--act-hi);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pro-locked .hint {
+  margin: 0 0 0.35rem;
+}
