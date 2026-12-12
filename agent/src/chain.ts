@@ -85,6 +85,23 @@ export function readCapState(u: UTxO, capHash: string): CapState | null {
 }
 
 /** The pace rule's state: the upper bound of the last payment's validity range, 0 if none. */
+/** The token cap's state on chain; zero without one. */
+export function readTokenState(u: UTxO, tokenCapHash: string | null): CapState {
+  return (tokenCapHash && readCapState(u, tokenCapHash)) || { period: 0, accSpend: 0n }
+}
+
+/** How many units of `unit` an amount holds. */
+export const unitsOf = (amount: Asset[], unit: string): bigint =>
+  amount.filter((a) => a.unit === unit).reduce((n, a) => n + BigInt(a.quantity), 0n)
+
+/** `amount` less `units` of `unit`, dropping it when none is left. */
+export function minusUnits(amount: Asset[], unit: string, units: bigint): Asset[] {
+  if (units === 0n) return amount
+  return amount
+    .map((a) => (a.unit === unit ? { unit, quantity: (BigInt(a.quantity) - units).toString() } : a))
+    .filter((a) => a.unit === 'lovelace' || BigInt(a.quantity) > 0n)
+}
+
 export function readWindowState(u: UTxO, winHash: string | null): number {
   if (!winHash) return 0
   try {

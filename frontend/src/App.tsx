@@ -42,13 +42,19 @@ import {
   WEEK_MS,
   wordsMatchAgent,
   payPlan,
+  mintTestToken,
+  readTokenState,
+  tokenOf,
 } from './chain/huar'
+import type { Asset } from '@meshsdk/core'
+import { fmtUnits, toUnits, TUSD } from './chain/token'
+import { TokenPanel } from './ui/TokenPanel'
 import { activePlan, allowedAccounts, type PlanId, type PlanPayment, readPlanPayments } from './chain/subscription'
 import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { viewFragment } from './chain/viewLink'
 import { freshIds, notify, notifyAsk, titleWith } from './chain/notify'
 import { watchAlarm } from './chain/watch'
-import { hasMandateScripts, paymentCredential } from './chain/mandate'
+import { hasMandateScripts, hasTokenScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
 import { answeredIn, type ApprovalRequest, openRequests, requestsFrom } from './chain/requests'
@@ -124,7 +130,19 @@ function untilReset(now: number) {
   return `${d}d ${String(h).padStart(2, '0')}h ${String(m % 60).padStart(2, '0')}m`
 }
 
-type IssueTerms = { cap: bigint; dep: bigint; fee: bigint; approved: { address: string; label: string }[]; cosign: bigint | null; windowMs: number }
+/** Each payee adds its address to the payee rule: ten keep the rules' transaction well under the ledger's 16 KB. */
+const MAX_PAYEES = 10
+
+type IssueTerms = {
+  cap: bigint
+  dep: bigint
+  fee: bigint
+  approved: { address: string; label: string }[]
+  cosign: bigint | null
+  windowMs: number
+  /** A cap in tUSD, for an account that also pays in the Preprod test dollar. */
+  tusdCap: bigint | null
+}
 
 /** How long a sent payment may take to show on chain before it counts as lost. */
 const SETTLE_MS = 15 * 60_000
@@ -212,6 +230,10 @@ export default function App() {
   const [agentAddress, setAgentAddress] = useState<string>('')
   const [agentKey, setAgentKey] = useState<string>('')
   const [capState, setCapState] = useState<CapState | null>(null)
+  // An account that pays in a token: what it holds, and what left this period.
+  const [accountUnits, setAccountUnits] = useState<bigint | null>(null)
+  const [tokenSpent, setTokenSpent] = useState<CapState>({ period: 0, accSpend: 0n })
+  const [ownerUnits, setOwnerUnits] = useState<bigint | null>(null)
   // When the window rule lets the account pay again (0: now, or no window).
   const [nextAt, setNextAt] = useState(0)
   const [supplier, setSupplier] = useState<string>('')
@@ -348,6 +370,11 @@ export default function App() {
         const sc = deriveScripts(r, agent.keyHash)
         const u = await findAccountUtxo(sc)
         setAccountLovelace(u ? lovelaceOf(u.output.amount) : 0n)
+        if (r.token) {
+          setAccountUnits(u ? tokenOf(u.output.amount, r) : 0n)
+          if (u) setTokenSpent(readTokenState(u, sc.tokenCapHash))
+          if (o) setOwnerUnits(tokenOf((await o.mesh.getBalance().catch(() => [])) as Asset[], r))
+        }
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
         const rb = await readRulebook(r, sc).catch(() => null)
@@ -434,7 +461,7 @@ export default function App() {
     setIssueError(null)
   }
 
-  async function issue({ cap, dep, fee, approved, cosign, windowMs }: IssueTerms) {
+  async function issue({ cap, dep, fee, approved, cosign, windowMs, tusdCap }: IssueTerms) {
     if (!owner) return
     setIssueError(null)
     setCreating(true)
@@ -452,7 +479,9 @@ export default function App() {
             ...(approved.length ? { approved } : {}),
             ...(cosign !== null ? { cosignLovelace: cosign.toString() } : {}),
             ...(windowMs ? { windowMs } : {}),
-            depositAssets: [],
+            // Deposits take ADA only, or ADA and the token the account pays in.
+            depositAssets: tusdCap ? [[TUSD.policy, [TUSD.name]]] : [],
+            ...(tusdCap ? { token: { policy: TUSD.policy, name: TUSD.name, ticker: TUSD.ticker, decimals: TUSD.decimals, cap: tusdCap.toString() } } : {}),
             steps: {},
             status: 'draft',
             period: 0,
@@ -485,11 +514,11 @@ export default function App() {
     }
   }
 
-  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, memo: string, mandate?: SignedMandate) {
+  async function pay(payee: string, payeeLabel: string, amount: bigint, cosign: boolean, memo: string, mandate?: SignedMandate, units = 0n) {
     if (!record || (cosign && !owner)) return
     setSending(true)
     try {
-      await payNow(payee, payeeLabel, amount, cosign, record, memo.trim(), mandate)
+      await payNow(payee, payeeLabel, amount, cosign, record, memo.trim(), mandate, undefined, units)
     } finally {
       setSending(false)
     }
@@ -504,6 +533,7 @@ export default function App() {
     memo: string,
     mandate?: SignedMandate,
     answers?: string,
+    units = 0n,
   ) {
     const serialBase = serialOf(deriveScripts(record, agentKey).accountHash)
     const p = { ...newPayment(record, serialBase, payee, payeeLabel, amount), ...(memo ? { memo } : {}) }
@@ -515,7 +545,7 @@ export default function App() {
     }
     try {
       const out = await task(cosign ? 'task.payCosign' : mandate ? 'task.payMandate' : 'task.pay', cosign ? 1 : 0, () =>
-        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate, answers),
+        agentPay(r, payee, amount, (hash) => update({ txHash: hash }), cosign && owner ? owner : undefined, memo || undefined, mandate, answers, false, units),
       )
       if (out.ok) {
         r = { ...r, period: out.period, accSpend: out.accSpend.toString() }
@@ -575,6 +605,30 @@ export default function App() {
     if (!record) return
     persist({ ...record, declinedRequests: [...(record.declinedRequests ?? []), id] })
     setRequests((qs) => qs.filter((q) => q.id !== id))
+  }
+
+  async function faucet() {
+    if (!record || !owner) return
+    setError(null)
+    try {
+      await task('task.faucet', 1, () => mintTestToken(owner, TUSD.name, 1000n * 10n ** BigInt(TUSD.decimals)))
+      await refresh(record, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
+  }
+
+  async function addTokens(units: bigint) {
+    if (!record || !owner || !record.token) return
+    setError(null)
+    try {
+      const unit = record.token.policy + record.token.name
+      await task('task.deposit', 1, () => deposit(record, owner, 0n, () => undefined, [{ unit, quantity: units.toString() }]))
+      setFlash((f) => f + 1)
+      await refresh(record, owner)
+    } catch (e) {
+      setError(friendly(e, t))
+    }
   }
 
   async function addFunds(amount: bigint) {
@@ -983,6 +1037,21 @@ export default function App() {
             onPlans={() => openPlans('report')}
           />
         )}
+        {view === 'open' && record?.token && (
+          <TokenPanel
+            record={record}
+            balance={accountUnits}
+            spent={tokenSpent.period === capAfter(tokenSpent, record.periodMs, 0n, now).period ? tokenSpent.accSpend : 0n}
+            ownerUnits={ownerUnits}
+            disabled={sending || creating}
+            labelOf={(l) => (l.startsWith('console.') ? t(l as Key) : l)}
+            onFaucet={faucet}
+            onDeposit={addTokens}
+            onPay={(payee, label, units, memo) =>
+              pay(payee, label, 1_500_000n, false, [`${fmtUnits(units, record.token!.decimals)} ${record.token!.ticker}`, memo].filter(Boolean).join(' · '), undefined, units)
+            }
+          />
+        )}
         {view === 'closed' && record && <Closed record={record} onStartOver={startOver} />}
       </main>
       <ActivityDock wallet={owner?.name ?? 'Lace'} />
@@ -1133,6 +1202,11 @@ function Issue({
   const [cos, setCos] = useState(record?.cosignLovelace ? inputAda(BigInt(record.cosignLovelace)) : '10')
   const [win, setWin] = useState(record?.windowMs ?? 0)
   const cosL = toLovelace(cos)
+  // Paying in the test dollar takes Huar's token rules in the blueprint.
+  const canToken = ours && hasTokenScripts()
+  const [tusd, setTusd] = useState(!!record?.token)
+  const [tusdCap, setTusdCap] = useState(record?.token ? fmtUnits(BigInt(record.token.cap), record.token.decimals) : '500')
+  const tusdCapU = toUnits(tusdCap, TUSD.decimals)
   const [extra, setExtra] = useState<{ address: string; label: string }[]>(record?.approved?.filter((p) => p.address !== supplier) ?? [])
   const [draft, setDraft] = useState('')
   const draftOk = (() => {
@@ -1144,14 +1218,22 @@ function Issue({
   })()
   const approved = ours && supplier ? [{ address: supplier, label: 'console.supplier' }, ...extra] : []
   const draftLike = draftOk ? lookalikeOf(draft, approved) : null
-  const rulesCount = (ours ? 4 : 2) + (win ? 1 : 0)
+  const rulesCount = (ours ? 4 : 2) + (win ? 1 : 0) + (tusd ? 1 : 0) + 1
   const capBad = !capL || capL < ADA
   const depBad = !depL || depL < 5n * ADA
   const feeBad = !feeL || feeL < ADA / 2n || feeL > 10n * ADA
   const needed = started ? 0n : (depL ?? 0n) + AGENT_FUEL + BigInt(rulesCount) * 2n * ADA + 4n * ADA
   const low = !started && ownerLovelace !== null && ownerLovelace < needed
   const valid =
-    !!capL && capL >= ADA && !!depL && depL >= 5n * ADA && !!feeL && feeL >= ADA / 2n && feeL <= 10n * ADA && (!ours || (cosL !== null && !!supplier))
+    !!capL &&
+    capL >= ADA &&
+    !!depL &&
+    depL >= 5n * ADA &&
+    !!feeL &&
+    feeL >= ADA / 2n &&
+    feeL <= 10n * ADA &&
+    (!ours || (cosL !== null && !!supplier)) &&
+    (!tusd || !!tusdCapU)
   const stepName = (s: Step) => t(`step.${s}` as Key)
 
   return (
@@ -1173,7 +1255,8 @@ function Issue({
             className="note-copy"
             onSubmit={(e) => {
               e.preventDefault()
-              if (valid && capL && depL && feeL) onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null, windowMs: win })
+              if (valid && capL && depL && feeL)
+                onIssue({ cap: capL, dep: depL, fee: feeL, approved, cosign: ours ? cosL : null, windowMs: win, tusdCap: canToken && tusd ? tusdCapU : null })
             }}
           >
             <h1 id="issue-title" className="wide title">
@@ -1256,7 +1339,8 @@ function Issue({
                       </li>
                     ))}
                   </ul>
-                  {!started && (
+                  {!started && approved.length >= MAX_PAYEES && <span className="hint">{t('issue.payees.max', { n: String(MAX_PAYEES) })}</span>}
+                  {!started && approved.length < MAX_PAYEES && (
                     <div className="add-payee">
                       <input
                         aria-label={t('issue.payees.add')}
@@ -1304,9 +1388,31 @@ function Issue({
                   </div>
                   <span className="hint">{t('issue.window.d')}</span>
                 </div>
+                {canToken && (
+                  <div className="field">
+                    <span className="label" id="token-label">{t('issue.token')}</span>
+                    <div className="seg" role="radiogroup" aria-labelledby="token-label">
+                      <button type="button" role="radio" aria-checked={!tusd} disabled={creating || started} onClick={() => setTusd(false)}>
+                        {t('issue.token.none')}
+                      </button>
+                      <button type="button" role="radio" aria-checked={tusd} disabled={creating || started} onClick={() => setTusd(true)}>
+                        {t('issue.token.tusd')}
+                      </button>
+                    </div>
+                    {tusd && (
+                      <>
+                        <label htmlFor="tusd-cap" className="label">
+                          {t('issue.token.cap')}
+                        </label>
+                        <input id="tusd-cap" inputMode="decimal" value={tusdCap} onChange={(e) => setTusdCap(e.target.value)} disabled={creating || started} aria-invalid={!tusdCapU} />
+                        <span className="hint">{t('issue.token.d')}</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
-            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
+            {!started && <p className="hint">{t('issue.cost', { wallet: owner.name, sigs: t(canToken && tusd && win ? 'issue.sigs.4' : 'issue.sigs.3'), fuel: fmtAda(AGENT_FUEL, 0), dep: String(rulesCount * 2) })}</p>}
             {low && (
               <p className="error-text">
                 {t('issue.short', { have: fmtAda(ownerLovelace ?? 0n, 0), need: fmtAda(needed, 0) })}

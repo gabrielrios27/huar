@@ -15,7 +15,14 @@ export function capAfter(state: { period: number; accSpend: bigint }, periodMs: 
   return { from, period, spentBefore, accSpend: spentBefore + lovelace, until: Math.min(from + 10 * 60_000, period) }
 }
 
-export type RuleHashes = { capHash: string; feeHash: string; payeeHash?: string | null; cosignHash?: string | null; winHash?: string | null }
+export type RuleHashes = {
+  capHash: string
+  feeHash: string
+  payeeHash?: string | null
+  cosignHash?: string | null
+  winHash?: string | null
+  tokenCapHash?: string | null
+}
 
 export type Refusal = { rule: RefusalRule; reason?: string }
 
@@ -36,6 +43,7 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
   if (s.winHash && msg.includes(s.winHash)) return { rule: 'window' }
+  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'cap' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   // A script refused it, but none we can name: the ledger's rules.
   if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }

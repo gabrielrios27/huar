@@ -22,7 +22,7 @@ import { Agent } from './agent.js'
 import { huarValidators } from './blueprint.generated.js'
 import { koiosProvider } from './chain.js'
 import { deriveScripts, mismatches } from './scripts.js'
-import { payText, refusalText, requestText, statusText } from './tools.js'
+import { payText, refusalText, requestText, statusText, toUnits } from './tools.js'
 
 // agent/.env, next to dist/: the client may start the server from any folder.
 const here = dirname(fileURLToPath(import.meta.url))
@@ -82,16 +82,25 @@ server.registerTool(
       'Pays from the account with the agent key. The chain enforces the rules (weekly cap, approved payees, co-sign amount, pace, fee cap): if one refuses, nothing is sent and this says which rule and why. Above the co-sign amount it uses a mandate the owner signed if one covers the payment; otherwise use request_approval.',
     inputSchema: {
       payee: z.string().describe("An approved payee's name as account_status lists it (e.g. \"test supplier\"), or a full addr_test1 address."),
-      ada: z.union([z.number(), z.string()]).describe('The amount in ADA, e.g. 5 or "12.5".'),
+      ada: z.union([z.number(), z.string()]).optional().describe('The amount in ADA, e.g. 5 or "12.5". With token_amount, left out: 1.5 ADA ride with the token.'),
+      token_amount: z
+        .union([z.number(), z.string()])
+        .optional()
+        .describe("For an account that pays in a token (account_status names it, e.g. tUSD): the amount in that token, e.g. 120 or \"99.5\"."),
       memo: z.string().max(64).optional().describe('A concept or invoice number. Public: it goes on chain with the payment.'),
     },
   },
-  async ({ payee, ada, memo }) => {
+  async ({ payee, ada, token_amount, memo }) => {
     try {
       const a = await agent
       const to = resolvePayee(a.file, payee)
-      const lovelace = adaToLovelace(ada)
-      const r = await a.pay(to.address, lovelace, memo)
+      const t = a.file.token
+      if (token_amount != null && !t) throw new Error('This account pays in ADA only: use ada.')
+      if (token_amount == null && ada == null) throw new Error('Say how much: ada, or token_amount for an account that pays in a token.')
+      const units = token_amount != null && t ? toUnits(token_amount, t.decimals) : 0n
+      // The token travels in an output that must hold some ADA: 1.5 by default.
+      const lovelace = ada != null ? adaToLovelace(ada) : 1_500_000n
+      const r = await a.pay(to.address, lovelace, memo, Date.now(), units)
       return text(
         payText(r, {
           cap: BigInt(a.file.capLovelace),

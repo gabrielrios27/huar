@@ -54,7 +54,7 @@ import { answerMetadata, REQUEST_LABEL, requestMetadata } from './requests'
 import { BILLING_ADDRESS, type PlanId, priceOf, SUBSCRIPTION_LABEL, subscriptionMetadata } from './subscription'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
-import { cosignAboveScript, payeeAllowListScript } from './mandate'
+import { cosignAboveScript, payeeAllowListScript, payeeAllowListTokenScript, tokenCapScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
 import { attributeRefusal, capAfter, shortError, spentInput } from './rules'
 export { capAfter, shortError }
@@ -221,9 +221,15 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const feeStop = feeCapScript({ ...pinned, maxFee: 1 })
   const feeStopHash = resolveScriptHash(feeStop.code, feeStop.version)
   // Our own rules, when the account was issued with them.
+  // An account that pays in a token runs the token twins of the payee rule and the cap.
+  const unit = r.token ? { policy: r.token.policy, name: r.token.name } : null
   const payee = r.approved?.length
-    ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
+    ? unit
+      ? payeeAllowListTokenScript({ ...pinned, approved: r.approved.map((p) => p.address), token: unit })
+      : payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
     : null
+  const tokenCap = unit && r.token ? tokenCapScript({ ...pinned, token: unit, interval: r.periodMs, maxSpend: BigInt(r.token.cap) }) : null
+  const tokenCapHash = tokenCap ? resolveScriptHash(tokenCap.code, tokenCap.version) : null
   const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
   const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
   const cosignHash = cosign ? resolveScriptHash(cosign.code, cosign.version) : null
@@ -236,22 +242,23 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const depositGuard = r.depositAssets ? assetDepositAllowListScript({ ...pinned, allowed: r.depositAssets }) : null
   const guardHash = depositGuard ? resolveScriptHash(depositGuard.code, depositGuard.version) : null
   /** The datum, with the cap's state, the freeze, and the window's last upper bound (0: never spent). */
-  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
+  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0, token: CapState = { period: 0, accSpend: 0n }): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
       { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
       ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
       ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
+      ...(tokenCapHash ? [{ scriptHash: tokenCapHash, data: spendingPeriodStateToData({ period: token.period, accSpend: Number(token.accSpend) }) }] : []),
     ],
     depositors: guardHash ? [{ scriptHash: guardHash, data: 0 }] : [],
   })
-  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
+  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : []), ...(tokenCap ? [tokenCap] : [])]
   /** The rules as they stand on chain: with the stop in place of the fee cap while frozen. */
   const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
   /** Every script the account registers: its rules and, when it has one, the deposit guard. */
   const registered = (stopped = false) => [...rulesWhen(stopped), ...(depositGuard ? [depositGuard] : [])]
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, registered, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, depositGuard, guardHash, datumWith, agentKeyHash }
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, registered, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, tokenCapHash, depositGuard, guardHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -275,8 +282,27 @@ export const shelfAddress = (ownerKeyHash: string): string =>
 const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
 const sizeOf = (p: PlutusScript) => p.code.length / 2
 
+/**
+ * The shelved rules in groups that each fit one transaction: with a token and
+ * a pace they come to about 17 KB of scripts, over the ledger's 16 KB, so they
+ * go in two. Largest first, each in the first group with room.
+ */
+export function shelfBatches(ps: PlutusScript[], room = 14_500): PlutusScript[][] {
+  const groups: { size: number; ps: PlutusScript[] }[] = []
+  for (const p of [...ps].sort((a, b) => sizeOf(b) - sizeOf(a))) {
+    const g = groups.find((x) => x.size + sizeOf(p) <= room)
+    if (g) {
+      g.size += sizeOf(p)
+      g.ps.push(p)
+    } else groups.push({ size: sizeOf(p), ps: [p] })
+  }
+  if (groups.length > 2) throw new Error('SHELF_TOO_LARGE')
+  return groups.map((g) => g.ps)
+}
+
 /** The rules of an account that go on the shelf. */
-const shelved = (s: AccountScripts): PlutusScript[] => s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash].includes(hashOf(p)))
+const shelved = (s: AccountScripts): PlutusScript[] =>
+  s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash, s.tokenCapHash].includes(hashOf(p)))
 
 type Shelf = Map<string, Ref>
 
@@ -509,21 +535,23 @@ export async function createAccount(
     const shelf = await readShelf(r.ownerKeyHash, s)
     const missing = shelved(s).filter((p) => !shelf.has(hashOf(p)))
     if (missing.length > 0) {
-      progress('shelf', 'sign')
       const at = shelfAddress(r.ownerKeyHash)
-      const put = await run(
-        missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
-        owner,
-        (h) => progress('shelf', 'confirm', h),
-        refOf(seedUtxo),
-      )
-      for (const u of put.utxos) {
-        if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+      for (const batch of shelfBatches(missing)) {
+        progress('shelf', 'sign')
+        const put = await run(
+          batch.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p })),
+          owner,
+          (h) => progress('shelf', 'confirm', h),
+          refOf(seedUtxo),
+        )
+        for (const u of put.utxos) {
+          if (u.output.address === at && u.output.scriptHash) shelf.set(u.output.scriptHash, refOf(u))
+        }
+        r = { ...r, steps: { ...r.steps, shelf: put.hash } }
+        save(r)
+        progress('shelf', 'done', put.hash)
+        await waitForWallet(owner, put.hash)
       }
-      r = { ...r, steps: { ...r.steps, shelf: put.hash } }
-      save(r)
-      progress('shelf', 'done', put.hash)
-      await waitForWallet(owner, put.hash)
     } else {
       r = { ...r, steps: { ...r.steps, shelf: r.steps.shelf ?? '' } }
       progress('shelf', 'done')
@@ -582,7 +610,9 @@ export async function createAccount(
 // ---------- issuing as one plan ----------
 
 /** The steps of an issue plan, in their order. */
-type IssueStep = 'launch' | 'shelf' | 'mint'
+type IssueStep = 'launch' | 'shelf' | 'shelf2' | 'mint'
+/** A second shelf transaction shows as the same step. */
+const shown = (n: IssueStep) => (n === 'shelf2' ? 'shelf' : n)
 
 /** The seed of the account's one-shot policy: an output the rulebook's transaction makes for it. */
 const ACCOUNT_SEED_LOVELACE = 2n * ADA
@@ -659,18 +689,22 @@ async function issueAsPlan(
   const own = [launch.txHash]
   if (missing.length > 0) {
     const at = shelfAddress(r.ownerKeyHash)
-    await plan.add({
-      shelf: {
-        parts: missing.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p, label: `shelf-${hashOf(p)}` })),
-        canSelect: selectable(own),
-      },
-    })
-    const put = plan.step('shelf')
-    for (const p of missing) {
-      const o = (put.outputs as unknown as PlanOut[]).find((x) => x.label === `shelf-${hashOf(p)}`)
-      if (o) shelf.set(hashOf(p), { txHash: put.txHash, outputIndex: o.outputIndex })
+    const batches = shelfBatches(missing)
+    for (const [i, batch] of batches.entries()) {
+      const name: IssueStep = i === 0 ? 'shelf' : 'shelf2'
+      await plan.add({
+        [name]: {
+          parts: batch.map((p) => output({ address: at, value: { lovelace: shelfLovelace(sizeOf(p)) }, scriptRef: p, label: `shelf-${hashOf(p)}` })),
+          canSelect: selectable(own),
+        },
+      })
+      const put = plan.step(name)
+      for (const p of batch) {
+        const o = (put.outputs as unknown as PlanOut[]).find((x) => x.label === `shelf-${hashOf(p)}`)
+        if (o) shelf.set(hashOf(p), { txHash: put.txHash, outputIndex: o.outputIndex })
+      }
+      own.push(put.txHash)
     }
-    own.push(put.txHash)
   }
 
   // The account, with its first deposit and its rules registered.
@@ -705,15 +739,15 @@ async function issueAsPlan(
     await plan.sign({
       signers: ownerSigner(owner, () => {
         // The one signed just before waits its turn; this one is asked for now.
-        if (asked > 0) progress(order[asked - 1], 'queued')
-        progress(order[asked++] ?? 'mint', 'sign')
+        if (asked > 0) progress(shown(order[asked - 1]), 'queued')
+        progress(shown(order[asked++] ?? 'mint'), 'sign')
       }),
     })
   } catch (err) {
     // Nothing was sent: the next try builds a new plan.
     throw err
   }
-  if (asked > 0) progress(order[asked - 1], 'queued')
+  if (asked > 0) progress(shown(order[asked - 1]), 'queued')
   // The signed transactions, kept before the first is sent.
   r = { ...r, planTxs: plan.steps.map((st) => ({ name: st.name as IssueStep, txHash: st.txHash, tx: st.signedTx ?? '' })) }
   save(r)
@@ -727,7 +761,7 @@ async function resumeIssuePlan(r: AccountRecord, owner: OwnerWallet, save: (r: A
     if (r.steps[st.name]) continue
     if ((await provider.fetchUTxOs(st.txHash).catch(() => [])).length > 0) {
       r = { ...r, steps: { ...r.steps, [st.name]: st.txHash, ...(st.name === 'mint' ? { deposit: st.txHash } : {}) } }
-      progress(st.name, 'done', st.txHash)
+      progress(shown(st.name), 'done', st.txHash)
       continue
     }
     pending[st.name] = st.tx
@@ -751,7 +785,7 @@ async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, 
       const state = st.status === 'included' || st.status === 'final' ? 'done' : st.status === 'sent' ? 'confirm' : null
       if (!state || told.get(name) === state) continue
       told.set(name, state)
-      progress(name, state, st.txHash)
+      progress(shown(name), state, st.txHash)
       if (state === 'confirm') phase('block', st.txHash)
       if (state === 'done') {
         r = { ...r, steps: { ...r.steps, [name]: st.txHash, ...(name === 'mint' ? { deposit: st.txHash } : {}) } }
@@ -782,6 +816,14 @@ async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, 
 
 export type CapState = { period: number; accSpend: bigint }
 
+/** `amount` less `units` of `unit`, dropping it when none is left. */
+function minusUnits(amount: Asset[], unit: string, units: bigint): Asset[] {
+  if (units === 0n) return amount
+  return amount
+    .map((a) => (a.unit === unit ? { unit, quantity: (BigInt(a.quantity) - units).toString() } : a))
+    .filter((a) => a.unit === 'lovelace' || BigInt(a.quantity) > 0n)
+}
+
 /** The weekly-cap state as the account's datum on chain records it. */
 export function readCapState(u: UTxO, capHash: string): CapState | null {
   try {
@@ -795,6 +837,18 @@ export function readCapState(u: UTxO, capHash: string): CapState | null {
   } catch {
     return null
   }
+}
+
+/** The token cap's state on chain; zero for an account without one. */
+export function readTokenState(u: UTxO, tokenCapHash: string | null): CapState {
+  return (tokenCapHash && readCapState(u, tokenCapHash)) || { period: 0, accSpend: 0n }
+}
+
+/** The units of the account's token an output holds. */
+export function tokenOf(amount: Asset[], r: AccountRecord): bigint {
+  if (!r.token) return 0n
+  const unit = r.token.policy + r.token.name
+  return amount.filter((a) => a.unit === unit).reduce((s, a) => s + BigInt(a.quantity), 0n)
 }
 
 /** The window rule's state on chain: the upper bound of the last payment's validity range, 0 if none. */
@@ -870,7 +924,7 @@ export async function stopAccount(r: AccountRecord, owner: OwnerWallet, stop: bo
   const parts = walletUpdatePermissionsParts({
     script: s.account,
     walletUtxo: accountUtxo,
-    newDatum: s.datumWith(state.period, Number(state.accSpend), stop, readWindowState(accountUtxo, s.winHash)),
+    newDatum: s.datumWith(state.period, Number(state.accSpend), stop, readWindowState(accountUtxo, s.winHash), readTokenState(accountUtxo, s.tokenCapHash)),
     admin: s.owner,
     deregisterScripts: [stop ? s.fee : s.feeStop],
     registerScripts: [stop ? s.feeStop : s.fee],
@@ -919,12 +973,12 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
-  const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash))
+  const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash), readTokenState(accountUtxo, s.tokenCapHash))
   const parts = walletDepositParts({
     script: s.account,
     walletUtxo: accountUtxo,
     datum,
-    deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...assets],
+    deposit: [...(lovelace > 0n ? [{ unit: 'lovelace', quantity: lovelace.toString() }] : []), ...assets],
     depositorScripts: s.depositGuard ? [s.depositGuard] : [],
   })
   return (await run(parts, owner, onSigned)).hash
@@ -971,6 +1025,8 @@ export async function agentPay(
   answers?: string,
   /** Tests only: build the payment even when the app knows the chain will refuse it (frozen, or inside the window). */
   force = false,
+  /** Units of the account's token to pay, besides `lovelace` (which then carries them). */
+  units = 0n,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -991,6 +1047,11 @@ export async function agentPay(
   if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
     return { ok: false, rule: 'balance' }
   }
+  if (units > 0n && (!r.token || tokenOf(accountUtxo.output.amount, r) < units)) return { ok: false, rule: 'balance' }
+  // The token cap counts in the same period as the ADA cap: both key it by its end.
+  const tk = readTokenState(accountUtxo, s.tokenCapHash)
+  const tokenAfter = { period: w.period, accSpend: (tk.period === w.period ? tk.accSpend : 0n) + units }
+  const unit = r.token ? r.token.policy + r.token.name : ''
   // One payment per window: the range may span at most the window, and must
   // start a full window after the last payment's range ended.
   const lastUpper = readWindowState(accountUtxo, s.winHash)
@@ -1005,10 +1066,10 @@ export async function agentPay(
     script: s.account,
     walletUtxo: accountUtxo,
     settingsUtxo,
-    datum: s.datumWith(w.period, Number(w.accSpend), stopped, until),
+    datum: s.datumWith(w.period, Number(w.accSpend), stopped, until, tokenAfter),
     payoutAddress: payee,
-    payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
-    changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
+    payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...(units > 0n ? [{ unit, quantity: units.toString() }] : [])],
+    changeAmount: minusUnits(minusLovelace(accountUtxo.output.amount, lovelace), unit, units),
     signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
     spenderScripts: rules,
     validFrom: from,

@@ -24,6 +24,7 @@ export type RuleHashes = {
   payeeHash: string | null
   cosignHash: string | null
   winHash: string | null
+  tokenCapHash?: string | null
 }
 
 export function shortError(msg: string): string {
@@ -40,6 +41,7 @@ export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): 
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }
   if (s.winHash && msg.includes(s.winHash)) return { rule: 'window' }
+  if (s.tokenCapHash && msg.includes(s.tokenCapHash)) return { rule: 'cap' }
   if (overCap && /script evaluation failed/i.test(msg)) return { rule: 'cap' }
   if (/script evaluation failed/i.test(msg)) return { rule: 'ledger', reason: shortError(msg) }
   return { rule: 'notsent', reason: shortError(msg) }

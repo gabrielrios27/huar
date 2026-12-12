@@ -21,12 +21,14 @@ export type AgentAccountFile = {
   windowMs?: number
   /** What a deposit may add besides ADA; absent in files of accounts issued without the deposit guard. */
   depositAssets?: [string, string[]][]
+  /** The token the account pays in besides ADA; absent for an account that pays in ADA only. */
+  token?: AccountRecord['token']
   settingsSeed: AccountRecord['settingsSeed']
   accountSeed: AccountRecord['accountSeed']
   /** The rulebook's output, a reference input of every payment. */
   settingsRef: AccountRecord['settingsRef'] | null
   agentAddress: string | null
-  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string }
+  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string; tokenCap?: string }
   /** Mandates the owner signed: an agent passes one to `cosign_above` (spec §5.2). */
   mandates: AccountRecord['mandates']
 }
@@ -42,6 +44,7 @@ type Scripts = {
   cosignHash?: string | null
   winHash?: string | null
   guardHash?: string | null
+  tokenCapHash?: string | null
 }
 
 export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): AgentAccountFile {
@@ -60,11 +63,12 @@ export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): 
     cosignThreshold: r.cosignLovelace ?? null,
     ...(r.windowMs ? { windowMs: r.windowMs } : {}),
     ...(r.depositAssets ? { depositAssets: r.depositAssets } : {}),
+    ...(r.token ? { token: r.token } : {}),
     settingsSeed: r.settingsSeed,
     accountSeed: r.accountSeed,
     settingsRef: r.settingsRef ?? null,
     agentAddress: s.agentAddress ?? r.agentAddress ?? null,
-    ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null, ...(s.winHash ? { window: s.winHash } : {}), ...(s.guardHash ? { depositGuard: s.guardHash } : {}) },
+    ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null, ...(s.winHash ? { window: s.winHash } : {}), ...(s.guardHash ? { depositGuard: s.guardHash } : {}), ...(s.tokenCapHash ? { tokenCap: s.tokenCapHash } : {}) },
     mandates: (r.mandates ?? []).filter((m) => m.until > Date.now()),
   }
 }
@@ -93,15 +97,25 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
     hex(56).test(f.agentKeyHash ?? '') &&
     isLovelace(f.capLovelace) &&
     isLovelace(f.maxFeeLovelace) &&
-    typeof f.periodMs === 'number' &&
-    f.periodMs > 0 &&
+    Number.isSafeInteger(f.periodMs) &&
+    f.periodMs! > 0 &&
     isRef(f.settingsSeed) &&
     isRef(f.accountSeed) &&
     (f.settingsRef == null || isRef(f.settingsRef)) &&
     Array.isArray(f.approved) &&
-    f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string') &&
+    f.approved.length <= 50 &&
+    f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string' && p.label.length <= 80) &&
     (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
     (f.windowMs == null || (Number.isInteger(f.windowMs) && f.windowMs > 0)) &&
+    (f.token == null ||
+      (hex(56).test(f.token.policy) &&
+        /^([0-9a-f]{2}){1,32}$/.test(f.token.name) &&
+        typeof f.token.ticker === 'string' &&
+        f.token.ticker.length <= 12 &&
+        Number.isInteger(f.token.decimals) &&
+        f.token.decimals >= 0 &&
+        f.token.decimals <= 18 &&
+        /^\d{1,19}$/.test(f.token.cap))) &&
     (f.depositAssets == null ||
       (Array.isArray(f.depositAssets) &&
         f.depositAssets.every((a) => Array.isArray(a) && hex(56).test(a[0]) && Array.isArray(a[1]) && a[1].every((n) => /^([0-9a-f]{2}){0,32}$/.test(n))))) &&
@@ -121,6 +135,7 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
     ...(f.cosignThreshold ? { cosignLovelace: f.cosignThreshold } : {}),
     ...(f.windowMs ? { windowMs: f.windowMs } : {}),
     ...(f.depositAssets ? { depositAssets: f.depositAssets } : {}),
+    ...(f.token ? { token: f.token } : {}),
     settingsSeed: f.settingsSeed,
     accountSeed: f.accountSeed,
     ...(f.settingsRef ? { settingsRef: f.settingsRef } : {}),

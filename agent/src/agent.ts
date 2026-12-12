@@ -30,12 +30,15 @@ import {
   isStopped,
   liveAnchors,
   lovelaceOf,
+  minusUnits,
   type Reader,
   readCapState,
   readShelf,
+  readTokenState,
   readWindowState,
   refOf,
   type Shelf,
+  unitsOf,
   waitForTx,
 } from './chain.js'
 import { mandateFor, mandateRedeemer } from './mandates.js'
@@ -86,6 +89,8 @@ export type Status = {
   mandates: { payee: string; max: bigint; until: number }[]
   agentAddress: string
   agentLovelace: bigint
+  /** The account's token, for an account that pays in one: balance and this period's cap, in its smallest unit. */
+  token: { ticker: string; decimals: number; balance: bigint; spentThisPeriod: bigint; cap: bigint } | null
 }
 
 export class Agent {
@@ -138,6 +143,18 @@ export class Agent {
       mandates: f.mandates.filter((m) => m.until > now).map((m) => ({ payee: m.payee, max: BigInt(m.max), until: m.until })),
       agentAddress: this.address,
       agentLovelace: agentUtxos.reduce((n, u) => n + lovelaceOf(u.output.amount), 0n),
+      token: f.token
+        ? (() => {
+            const tk = readTokenState(accountUtxo, this.s.tokenCapHash)
+            return {
+              ticker: f.token.ticker,
+              decimals: f.token.decimals,
+              balance: unitsOf(accountUtxo.output.amount, f.token.policy + f.token.name),
+              spentThisPeriod: tk.period === w.period ? tk.accSpend : 0n,
+              cap: BigInt(f.token.cap),
+            }
+          })()
+        : null,
     }
   }
 
@@ -146,7 +163,11 @@ export class Agent {
     return { ok: false, ...this.lastRefusal }
   }
 
-  async pay(payee: string, lovelace: bigint, memo?: string, now = Date.now()): Promise<PayResult> {
+  /**
+   * Pays `lovelace` to `payee`, and `units` of the account's token with it
+   * when the account pays in one (the lovelace then carry the token).
+   */
+  async pay(payee: string, lovelace: bigint, memo?: string, now = Date.now(), units = 0n): Promise<PayResult> {
     const f = this.file
     const s = this.s
     const [accountUtxo, settingsUtxo] = await Promise.all([findAccountUtxo(this.chain, s), findSettingsUtxo(this.chain, s, f.settingsRef)])
@@ -161,6 +182,13 @@ export class Agent {
       const overCap = w.accSpend > BigInt(f.capLovelace)
       return this.refuse({ rule: overCap ? 'cap' : 'balance', payee, lovelace, ...(overCap ? { after: w.accSpend } : {}) })
     }
+    // The token: enough of it, and within its own cap, counted in the same period.
+    const t = f.token
+    const unit = t ? t.policy + t.name : ''
+    if (units > 0n && (!t || unitsOf(accountUtxo.output.amount, unit) < units)) return this.refuse({ rule: 'balance', payee, lovelace })
+    const tk = readTokenState(accountUtxo, s.tokenCapHash)
+    const tokenAfter = { period: w.period, accSpend: (tk.period === w.period ? tk.accSpend : 0n) + units }
+    if (t && tokenAfter.accSpend > BigInt(t.cap)) return this.refuse({ rule: 'cap', payee, lovelace, after: tokenAfter.accSpend })
     // One payment per window: the range starts a full window after the last one ended.
     const lastUpper = readWindowState(accountUtxo, s.winHash)
     const nextAt = f.windowMs && lastUpper ? lastUpper + f.windowMs : 0
@@ -186,10 +214,10 @@ export class Agent {
       script: s.account,
       walletUtxo: accountUtxo,
       settingsUtxo,
-      datum: s.datumWith(w.period, Number(w.accSpend), false, until),
+      datum: s.datumWith(w.period, Number(w.accSpend), false, until, tokenAfter),
       payoutAddress: payee,
-      payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
-      changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
+      payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...(units > 0n ? [{ unit, quantity: units.toString() }] : [])],
+      changeAmount: minusUnits(minusLovelace(accountUtxo.output.amount, lovelace), unit, units),
       signers: [f.agentKeyHash],
       spenderScripts: rules,
       validFrom: from,

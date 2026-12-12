@@ -48,6 +48,17 @@ function cosignAboveScript(code: string, p: Pin & { threshold: bigint; owner: st
   return applyScript(code, [credentialToData(p.wallet), p.walletTokenName, Number(p.threshold), p.owner])
 }
 
+/** `payee_allow_list_token`: the approved payees of an account that pays in a token. */
+function payeeAllowListTokenScript(code: string, p: Pin & { approved: string[]; policy: string; name: string }): PlutusScript {
+  if (p.approved.some((a) => paymentCredential(a).hash === p.wallet.hash)) throw new Error('An account cannot approve itself as a payee.')
+  return applyScript(code, [credentialToData(p.wallet), p.walletTokenName, p.approved.map(addressToData), p.policy, p.name])
+}
+
+/** `token_cap`: the account's cap in its token, per period. */
+function tokenCapScript(code: string, p: Pin & { policy: string; name: string; interval: number; maxSpend: bigint }): PlutusScript {
+  return applyScript(code, [credentialToData(p.wallet), p.walletTokenName, p.policy, p.name, p.interval, Number(p.maxSpend)])
+}
+
 export type Validators = Record<string, string> | null
 
 export type AccountScripts = ReturnType<typeof deriveScripts>
@@ -84,9 +95,14 @@ export function deriveScripts(f: AccountFile, validators: Validators) {
     if (!c) throw new Error('This build has no Huar validators. Build the project first: `just build` from the repository root.')
     return c
   }
+  const t = f.token
   const payee = f.approved.length
-    ? payeeAllowListScript(code('payee_allow_list.withdraw'), { ...pinned, approved: f.approved.map((p) => p.address) })
+    ? t
+      ? payeeAllowListTokenScript(code('payee_allow_list_token.withdraw'), { ...pinned, approved: f.approved.map((p) => p.address), policy: t.policy, name: t.name })
+      : payeeAllowListScript(code('payee_allow_list.withdraw'), { ...pinned, approved: f.approved.map((p) => p.address) })
     : null
+  const tokenCap = t ? tokenCapScript(code('token_cap.withdraw'), { ...pinned, policy: t.policy, name: t.name, interval: f.periodMs, maxSpend: BigInt(t.cap) }) : null
+  const tokenCapHash = tokenCap ? hashOf(tokenCap) : null
   const cosign = f.cosignThreshold
     ? cosignAboveScript(code('cosign_above.withdraw'), { ...pinned, threshold: BigInt(f.cosignThreshold), owner: f.ownerKeyHash })
     : null
@@ -96,21 +112,22 @@ export function deriveScripts(f: AccountFile, validators: Validators) {
   const winHash = win ? hashOf(win) : null
   // The account's depositor, when it was issued with one: payments keep it in the datum.
   const guardHash = f.depositAssets ? hashOf(assetDepositAllowListScript({ ...pinned, allowed: f.depositAssets })) : null
-  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
+  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0, token = { period: 0, accSpend: 0n }): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
       { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
       ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
       ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
+      ...(tokenCapHash ? [{ scriptHash: tokenCapHash, data: spendingPeriodStateToData({ period: token.period, accSpend: Number(token.accSpend) }) }] : []),
     ],
     depositors: guardHash ? [{ scriptHash: guardHash, data: 0 }] : [],
   })
-  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
+  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : []), ...(tokenCap ? [tokenCap] : [])]
   const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
   /** The rules kept as reference scripts on the owner's shelf. */
-  const shelved = [payee, cosign, win].filter((p): p is PlutusScript => !!p)
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, cap, fee, feeStop, cosign, capHash, feeHash, feeStopHash, payeeHash, cosignHash, winHash, guardHash, rules, rulesWhen, shelved, datumWith }
+  const shelved = [payee, cosign, win, tokenCap].filter((p): p is PlutusScript => !!p)
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, cap, fee, feeStop, cosign, capHash, feeHash, feeStopHash, payeeHash, cosignHash, winHash, guardHash, tokenCapHash, rules, rulesWhen, shelved, datumWith }
 }
 
 /** What differs between the scripts derived here and the hashes the file carries; empty when they match. */
@@ -124,5 +141,6 @@ export function mismatches(f: AccountFile, s: AccountScripts): string[] {
   if (s.cosignHash !== (h.cosign ?? null)) out.push('co-sign amount')
   if (s.winHash !== (h.window ?? null)) out.push('pace')
   if (s.guardHash !== (h.depositGuard ?? null)) out.push('deposit guard')
+  if (s.tokenCapHash !== (h.tokenCap ?? null)) out.push('token cap')
   return out
 }

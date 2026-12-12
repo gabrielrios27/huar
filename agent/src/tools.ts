@@ -10,6 +10,23 @@ const when = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(
 const span = (ms: number) =>
   ms % 86_400_000 === 0 ? `${ms / 86_400_000} day(s)` : ms % 3_600_000 === 0 ? `${ms / 3_600_000} hour(s)` : `${Math.round(ms / 60_000)} minute(s)`
 
+/** Units of a token in its smallest unit, as a decimal: 1500000 with 6 decimals is "1.5". */
+export function fmtUnits(units: bigint, decimals: number): string {
+  const d = 10n ** BigInt(decimals)
+  const frac = (units % d).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return `${units / d}${frac ? '.' + frac : ''}`
+}
+
+/** A decimal amount of a token in its smallest unit: "12.5" with 6 decimals is 12500000. */
+export function toUnits(amount: number | string, decimals: number): bigint {
+  const s = String(amount).trim().replace(',', '.')
+  if (!new RegExp(String.raw`^\d{1,12}(\.\d{1,${decimals}})?$`).test(s)) throw new Error(`Not an amount: ${s}`)
+  const [whole, frac = ''] = s.split('.')
+  const u = BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0')
+  if (u <= 0n) throw new Error('The amount must be more than zero.')
+  return u
+}
+
 export function statusText(st: Status, now = Date.now()): string {
   const left = st.cap > st.spentThisPeriod ? st.cap - st.spentThisPeriod : 0n
   const room = st.balance - 2n * 1_000_000n
@@ -17,6 +34,9 @@ export function statusText(st: Status, now = Date.now()): string {
     `Account ${st.serial}${st.frozen ? ' (FROZEN by the owner: no payment can leave it)' : ''}.`,
     `Balance: ${ada(st.balance)}.`,
     `Spent this period: ${ada(st.spentThisPeriod)} of ${ada(st.cap)}. Can still spend: ${ada(left < room ? left : room > 0n ? room : 0n)} until ${when(st.periodEnds)}.`,
+    st.token
+      ? `It also pays in ${st.token.ticker}: balance ${fmtUnits(st.token.balance, st.token.decimals)} ${st.token.ticker}; spent this period ${fmtUnits(st.token.spentThisPeriod, st.token.decimals)} of ${fmtUnits(st.token.cap, st.token.decimals)} ${st.token.ticker} (its own cap, enforced on chain). Pay it with pay's token_amount.`
+      : '',
     st.cosignAbove != null
       ? `Payments above ${ada(st.cosignAbove)} need the owner's signature or a mandate the owner signed; otherwise use request_approval.`
       : 'No co-sign amount: the agent alone signs any payment inside the cap.',

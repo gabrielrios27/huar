@@ -87,5 +87,43 @@ export function cosignAboveScript(
   ]);
 }
 
+/** The token an account pays in: policy ID and asset name, both hex. */
+export type TokenUnit = { policy: string; name: string };
+
+/** `payee_allow_list_token`: the ADA and the token that leave reach approved payees; no other token leaves. */
+export function payeeAllowListTokenScript(
+  params: PayeeAllowListParams & { token: TokenUnit },
+  blueprint: Blueprint | null = bundledBlueprint,
+): PlutusScript {
+  if (params.approved.length === 0) throw new Error("payee_allow_list_token needs at least one approved payee.");
+  if (params.approved.some((a) => sameCredential(paymentCredentialOf(a), params.wallet))) {
+    throw new Error("payee_allow_list_token cannot approve the account itself.");
+  }
+  const code = findValidator(blueprintOrThrow(blueprint), "payee_allow_list_token.withdraw");
+  return applyScript(code, [
+    credentialToData(params.wallet),
+    params.walletTokenName,
+    params.approved.map(addressToData),
+    params.token.policy,
+    params.token.name,
+  ]);
+}
+
+/** `token_cap`: at most `maxSpend` units of the token leave per period of `interval` ms. */
+export function tokenCapScript(
+  params: AccountPin & { token: TokenUnit; interval: number; maxSpend: bigint },
+  blueprint: Blueprint | null = bundledBlueprint,
+): PlutusScript {
+  const code = findValidator(blueprintOrThrow(blueprint), "token_cap.withdraw");
+  return applyScript(code, [
+    credentialToData(params.wallet),
+    params.walletTokenName,
+    params.token.policy,
+    params.token.name,
+    params.interval,
+    Number(params.maxSpend),
+  ]);
+}
+
 /** Script hash of an applied script: the key of its entry in `spenders`. */
 export const scriptHash = (script: PlutusScript): string => resolveScriptHash(script.code, script.version);

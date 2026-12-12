@@ -1,4 +1,4 @@
-// Inlines Huar's two validators from the on-chain blueprint into a generated
+// Inlines Huar's validators from the on-chain blueprint into a generated
 // module, so dist/server.js carries them and runs from any folder.
 //
 // Runs before build and test (npm "pre" hooks). Reads ../blueprint/plutus.json,
@@ -12,7 +12,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const blueprintPath = resolve(here, "..", "..", "blueprint", "plutus.json");
 const outPath = resolve(here, "..", "src", "blueprint.generated.ts");
 
-const WANT = ["payee_allow_list.withdraw", "cosign_above.withdraw"];
+const WANT = [
+  "payee_allow_list.withdraw",
+  "cosign_above.withdraw",
+  "payee_allow_list_token.withdraw",
+  "token_cap.withdraw",
+];
 
 let codes = null;
 if (existsSync(blueprintPath)) {
