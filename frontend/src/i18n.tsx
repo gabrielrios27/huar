@@ -477,6 +477,7 @@ const en = {
   'plans.chip.free': 'Free plan',
   'plans.chip.active': '{plan} until {d}',
   'plans.paid': 'Paid. {plan} is active until {d}.',
+  'plans.slow': 'The payment went out, but the indexer does not list it yet. The plan turns on as soon as it does: open this again in a minute.',
   'report.pro': 'The month report, by payee, concept and week, with its CSV, comes with Pro.',
 } as const
 
@@ -957,6 +958,7 @@ const es: Record<Key, string> = {
   'plans.chip.free': 'Plan Gratis',
   'plans.chip.active': '{plan} hasta el {d}',
   'plans.paid': 'Pagado. {plan} está activo hasta el {d}.',
+  'plans.slow': 'El pago salió, pero el indexador todavía no lo lista. El plan se activa apenas aparezca: vuelve a abrir esto en un minuto.',
   'report.pro': 'El informe del mes, por destinatario, concepto y semana, con su CSV, viene con Pro.',
 }
 

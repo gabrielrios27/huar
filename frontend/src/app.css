@@ -2497,3 +2497,10 @@ button.account-chip:focus-visible {
 .pro-locked .hint {
   margin: 0 0 0.35rem;
 }
+
+.alert.alert-ok {
+  border-color: oklch(41% 0.14 262 / 0.35);
+  background: oklch(97% 0.012 262);
+  box-shadow: 0 18px 40px -18px oklch(30% 0.08 262 / 0.45);
+  color: var(--act-hi);
+}

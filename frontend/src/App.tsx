@@ -272,6 +272,7 @@ export default function App() {
   const [plansWhy, setPlansWhy] = useState<PlansWhy | 'open'>(null)
   const [planPaying, setPlanPaying] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
+  const [planNotice, setPlanNotice] = useState<string | null>(null)
   useEffect(() => {
     if (!owner) return
     let live = true
@@ -813,9 +814,14 @@ export default function App() {
       for (let i = 0; i < 20; i++) {
         const got = await readPlanPayments(owner.keyHash).catch(() => null)
         if (got) setPlanRead({ owner: owner.keyHash, paid: got })
-        if (got?.some((x) => x.txHash === hash)) break
+        if (got?.some((x) => x.txHash === hash)) {
+          setPlansWhy(null)
+          setPlanNotice(hash)
+          return
+        }
         await new Promise((r) => setTimeout(r, 3000))
       }
+      setPlanError(t('plans.slow'))
     } catch (e) {
       setPlanError(friendly(e, t))
     } finally {
@@ -875,6 +881,16 @@ export default function App() {
         <div className="alert" role="alert">
           <b>{t('alert.title')}</b> {error}
           <button type="button" className="alert-x" onClick={() => setError(null)} aria-label={t('alert.dismiss')}>
+            ×
+          </button>
+        </div>
+      )}
+
+      {planNotice && plan && (
+        <div className="alert alert-ok" role="status">
+          <b>{t('plans.paid', { plan: t(`plans.${plan.plan}` as Key), d: new Intl.DateTimeFormat(lang, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(plan.until) })}</b>{' '}
+          <TxLink hash={planNotice} />
+          <button type="button" className="alert-x" onClick={() => setPlanNotice(null)} aria-label={t('alert.dismiss')}>
             ×
           </button>
         </div>
