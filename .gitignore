@@ -16,6 +16,9 @@ node_modules/
 # The off-chain secrets file (MNEMONIC). The root .env is the shared
 # connection seam and is committed.
 off-chain/.env
+# The agent's words (HUAR_AGENT_WORDS) and Koios token, and the account files saved next to them.
+agent/.env
+agent/huar-*.json
 
 # IDE
 .idea/

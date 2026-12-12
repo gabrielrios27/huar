@@ -42,19 +42,28 @@ test-frontend:
 frontend: build-on-chain
     @just -f frontend/Justfile dev
 
+# --- Agent (MCP server) ---
+build-agent:
+    @echo '{{BOLD + CYAN}}▶ agent · building · MCP server{{NORMAL}}'
+    @just -f agent/Justfile build
+
+test-agent:
+    @echo '{{BOLD + CYAN}}▶ agent · testing · MCP server{{NORMAL}}'
+    @just -f agent/Justfile test
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain build-frontend
+build: build-on-chain build-off-chain build-frontend build-agent
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-frontend test-integration
+test: build-on-chain test-on-chain test-off-chain test-frontend test-agent test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 clean:
@@ -62,5 +71,6 @@ clean:
     just -f off-chain/Justfile clean
     just -f devnet/Justfile clean
     just -f frontend/Justfile clean
+    just -f agent/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
