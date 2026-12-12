@@ -45,6 +45,7 @@ import {
 import { agentAccountFile, download, recordFromFile } from './chain/export'
 import { viewFragment } from './chain/viewLink'
 import { freshIds, notify, notifyAsk, titleWith } from './chain/notify'
+import { watchAlarm } from './chain/watch'
 import { hasMandateScripts, paymentCredential } from './chain/mandate'
 import { provider, providerName } from './chain/provider'
 import { chainTxs, mergePayments, paymentsFromChain } from './chain/history'
@@ -62,6 +63,7 @@ import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
+import { MonthReport } from './ui/MonthReport'
 import { WINDOWS, windowKey } from './ui/pace'
 import { WeekChart } from './ui/WeekChart'
 import { flowBetween } from './ui/flow'
@@ -1005,6 +1007,8 @@ const TEMPLATES = [
   { id: 'buyer', cap: '20', dep: '60', fee: '3', cos: '10' },
   { id: 'subs', cap: '10', dep: '30', fee: '2', cos: '5' },
   { id: 'travel', cap: '50', dep: '100', fee: '3', cos: '25' },
+  // A relative's wallet: a low weekly cap, known payees only, and you co-sign anything sizeable.
+  { id: 'family', cap: '15', dep: '40', fee: '2', cos: '5' },
 ] as const
 
 function Issue({
@@ -1442,6 +1446,21 @@ function Open({
   // one of them can be in flight, or the second spends an output that is gone.
   const [freezing, setFreezing] = useState(false)
   const [asking, setAsking] = useState(false)
+  // The rejection watch: several refusals in an hour, and the account not frozen.
+  const watchKey = `huar:v1:watch:${record.ownerKeyHash}:${record.accountSeed?.txHash ?? ''}`
+  const [watchSince, setWatchSince] = useState(() => Number(localStorage.getItem(watchKey) ?? 0))
+  const alarm = rulebook?.frozen ? null : watchAlarm(record.payments ?? [], now, watchSince)
+  const told = useRef(0)
+  useEffect(() => {
+    if (!alarm || alarm.last <= told.current) return
+    told.current = alarm.last
+    notify(t('watch.title', { n: alarm.count }), t('watch.notify'), 'huar-watch')
+  }, [alarm, t])
+  const allFine = () => {
+    const at = Date.now()
+    localStorage.setItem(watchKey, String(at))
+    setWatchSince(at)
+  }
   // The agent leaves the payment for the owner to approve later, from any browser.
   const askButton = (why: string) => (
     <button
@@ -1725,6 +1744,25 @@ function Open({
         </div>
       </section>
 
+      {alarm && (
+        <section className="watch" role="alert" aria-labelledby="watch-title">
+          <p>
+            <b id="watch-title">{t('watch.title', { n: alarm.count })}</b> {t('watch.d')}
+          </p>
+          <div className="watch-actions">
+            <button type="button" className="btn small danger" disabled={accountBusy || freezing} onClick={async () => {
+              setFreezing(true)
+              await onFreeze(true).finally(() => setFreezing(false))
+            }}>
+              {freezing ? t('freeze.busy', { wallet: ownerName }) : t('freeze.do')}
+            </button>
+            <button type="button" className="btn small ghost" onClick={allFine}>
+              {t('watch.fine')}
+            </button>
+          </div>
+        </section>
+      )}
+
       <RequestsInbox
         requests={requests}
         spent={spent}
@@ -1945,7 +1983,12 @@ function Open({
         cap={cap}
         windowMs={record.windowMs}
         exportName={`huar-${serial}-ledger`}
-        chart={<WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />}
+        chart={
+          <>
+            <WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />
+            <MonthReport payments={record.payments} serial={serial} labelOf={labelOf} />
+          </>
+        }
       />
     </>
   )

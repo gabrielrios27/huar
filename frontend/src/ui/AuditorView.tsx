@@ -10,6 +10,7 @@ import { fmtAda } from './amount'
 import { Ledger } from './Ledger'
 import { AddrLink, Frame } from './parts'
 import { Rosette } from './Rosette'
+import { MonthReport } from './MonthReport'
 import { WeekChart } from './WeekChart'
 
 type Read = { balance: bigint; spent: bigint; frozen: boolean; payments: Payment[]; at: number }
@@ -131,7 +132,14 @@ export function AuditorView({ hash }: { hash: string }) {
         </div>
       </section>
       <Ledger payments={read?.payments ?? []} cap={cap} exportName={`huar-${serial}-ledger`} note={t('view.ledgerNote')}
-        chart={read ? <WeekChart payments={read.payments} periodMs={record.periodMs} cap={cap} now={read.at} labelOf={label} /> : null}
+        chart={
+          read ? (
+            <>
+              <WeekChart payments={read.payments} periodMs={record.periodMs} cap={cap} now={read.at} labelOf={label} />
+              <MonthReport payments={read.payments} serial={serial} labelOf={label} />
+            </>
+          ) : null
+        }
       />
     </>
   )
