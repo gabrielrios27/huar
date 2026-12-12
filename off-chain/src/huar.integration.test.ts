@@ -13,12 +13,15 @@ import {
   smartWalletScript,
   smartWalletScriptAddress,
   spendingPeriodStateToData,
+  spendingWindowScript,
+  spendingWindowStateToData,
   type WalletDatum,
   walletCloseParts,
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
   walletSpendParts,
+  walletUpdatePermissionsParts,
 } from "@contracts-library/meshjs";
 import {
   type Asset,
@@ -432,6 +435,7 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         maxSpend: Number(CAP_PER_PERIOD),
       });
       const feeScript = feeCapScript({ ...pinned, maxFee: Number(MAX_FEE) });
+      const feeStopScript = feeCapScript({ ...pinned, maxFee: 1 });
       const payeeScript = payeeAllowListScript({
         ...pinned,
         approved: [payee.address],
@@ -443,9 +447,12 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
       });
       const capHash = hashOf(capScript);
       const feeHash = hashOf(feeScript);
+      const feeStopHash = hashOf(feeStopScript);
       const payeeHash = hashOf(payeeScript);
       const cosignHash = hashOf(cosignScript);
       const rules = [capScript, feeScript, payeeScript, cosignScript];
+      const rulesWhen = (stopped: boolean) =>
+        stopped ? rules.map((p) => (p === feeScript ? feeStopScript : p)) : rules;
 
       const shelfScript: NativeScript = { type: "all", scripts: [{ type: "sig", keyHash: owner.keyHash }] };
       const shelfAddress = serializeNativeScript(shelfScript, undefined, 0).address;
@@ -469,10 +476,10 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
       }
       expect(shelf.size).toBe(shelvedRules.length);
 
-      const datumWith = (period: number, accSpend: number): WalletDatum => ({
+      const datumWith = (period: number, accSpend: number, stopped = false): WalletDatum => ({
         spenders: [
           { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
-          { scriptHash: feeHash, data: 0 },
+          { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
           { scriptHash: payeeHash, data: 0 },
           { scriptHash: cosignHash, data: 0 },
         ],
@@ -520,30 +527,34 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         return { from, until, period };
       };
 
+      let lastPeriod = 0;
       const pay = async (
         payoutAddress: string,
         signers: string[],
         amount: bigint,
         accSpendAfter: bigint,
         mandate?: SignedMandate,
+        stopped = false,
       ) => {
         const w = await window();
+        lastPeriod = w.period;
+        const activeRules = rulesWhen(stopped);
         const parts = walletSpendParts({
           script: account,
           walletUtxo: accountUtxo,
           settingsUtxo,
-          datum: datumWith(w.period, Number(accSpendAfter)),
+          datum: datumWith(w.period, Number(accSpendAfter), stopped),
           payoutAddress,
           payoutAmount: [{ unit: "lovelace", quantity: amount.toString() }],
           changeAmount: minusLovelace(accountUtxo.output.amount, amount),
           signers,
-          spenderScripts: rules,
+          spenderScripts: activeRules,
           validFrom: w.from,
           validUntil: mandate ? Math.min(w.until, mandate.until) : w.until,
         });
         if (mandate?.revocable) parts.push(referenceInput({ utxo: mandate.revocable }));
         const mandateData = mandate ? mandateRedeemer(accountHash, mandate) : null;
-        parts[1] = rules.map((p) =>
+        parts[1] = activeRules.map((p) =>
           mandateData && p === cosignScript ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf),
         ) as unknown as PartEntry;
         return parts;
@@ -648,6 +659,7 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         await pay(payee.address, [operator.keyHash], 13n * ADA, 30n * ADA, mandate),
         operator,
       );
+      const confirmedPeriod = lastPeriod;
       accountUtxo = await outputAt(provider, mandatedHash, accountAddress);
       expect((await balance(provider, payee.address)) - payeeBefore).toBe(30n * ADA);
 
@@ -692,6 +704,50 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         /Spend\[\d+\]|spend/i,
       );
 
+      // 11b. Freeze and thaw: swap fee_cap(MAX_FEE) for fee_cap(1) via
+      //      UpdatePermissions (keeping the cap state unchanged). While frozen,
+      //      an operator payment is rejected by fee_cap(1); after thawing, it passes.
+      const freezeHash = await run(
+        walletUpdatePermissionsParts({
+          script: account,
+          walletUtxo: accountUtxo,
+          newDatum: datumWith(confirmedPeriod, Number(30n * ADA), true),
+          admin: { kind: "key", hash: owner.keyHash },
+          deregisterScripts: [feeScript],
+          registerScripts: [feeStopScript],
+        }),
+        owner,
+      );
+      accountUtxo = await outputAt(provider, freezeHash, accountAddress);
+
+      await expectRuleRefusal(
+        build(
+          await pay(payee.address, [operator.keyHash], 2n * ADA, 32n * ADA, undefined, true),
+          operator,
+        ),
+        feeStopHash,
+      );
+
+      const thawHash = await run(
+        walletUpdatePermissionsParts({
+          script: account,
+          walletUtxo: accountUtxo,
+          newDatum: datumWith(confirmedPeriod, Number(30n * ADA), false),
+          admin: { kind: "key", hash: owner.keyHash },
+          deregisterScripts: [feeStopScript],
+          registerScripts: [feeScript],
+        }),
+        owner,
+      );
+      accountUtxo = await outputAt(provider, thawHash, accountAddress);
+
+      const postThawHash = await run(
+        await pay(payee.address, [operator.keyHash], 2n * ADA, 32n * ADA),
+        operator,
+      );
+      accountUtxo = await outputAt(provider, postThawHash, accountAddress);
+      expect((await balance(provider, payee.address)) - payeeBefore).toBe(32n * ADA);
+
       // 12. Emergency close: the owner burns the account NFT, deregisters the rules
       //     (reading the shelved ones by reference), and reclaims the shelf.
       const ownerBefore = await balance(provider, owner.address);
@@ -720,6 +776,167 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         owner,
       );
       expect(await provider.fetchAddressUTxOs(shelfAddress)).toHaveLength(0);
+    },
+  );
+
+  it(
+    "enforces at most one payment per spending window",
+    { timeout: 600_000 },
+    async () => {
+      const WINDOW_MS = 60_000;
+      const provider = new YaciProvider(indexerUrl, adminUrl);
+      const env = {
+        network: "preprod" as const,
+        networkId: 0 as const,
+        provider: { kind: "yaci" as const, url: indexerUrl, adminUrl },
+        mnemonic: [],
+      };
+      const network: NetworkInput = await resolveNetwork(env, provider);
+      const builder = new TxBuilder({ network, provider });
+
+      const build = (parts: PartEntry[], payer: Account) =>
+        builder.build(parts, { payer: payer.wallet });
+      const run = async (parts: PartEntry[], payer: Account): Promise<string> => {
+        const built = await build(parts, payer);
+        await built.sign();
+        await built.submit();
+        await waitForTx(provider, built.txHash);
+        return built.txHash;
+      };
+
+      const owner = await fundedAccount(provider, ["10", "100", "500"]);
+      const operator = await fundedAccount(provider, ["10", "50"]);
+      const payee = await fundedAccount(provider, ["5"]);
+
+      const settingsSeed = (await owner.wallet.getUtxos())[0];
+      const settings = settingsScript({
+        seedUtxo: settingsSeed.input,
+        proposeAuth: { kind: "key", hash: owner.keyHash },
+        applyAuth: { kind: "key", hash: owner.keyHash },
+        applyDelay: 0,
+        settingsTokenName: SETTINGS_TOKEN_NAME,
+      });
+      const settingsAddress = settingsScriptAddress(settings, 0);
+      const settingsDatum: SettingsDatum = {
+        current: walletConfigToData({ members: [operator.keyHash], threshold: 1 }),
+        next: null,
+        nextApply: null,
+      };
+      const launchHash = await run(
+        launchParts({
+          script: settings,
+          seedUtxo: settingsSeed,
+          datum: settingsDatum,
+          applyAuth: { kind: "key", hash: owner.keyHash },
+        }),
+        owner,
+      );
+      const settingsUtxo = await outputAt(provider, launchHash, settingsAddress);
+
+      await wait(11_000);
+      const accountSeed = (await owner.wallet.getUtxos())[0];
+      const account = smartWalletScript({
+        seedUtxo: accountSeed.input,
+        settingsPolicy: resolveScriptHash(settings.code, settings.version),
+        settingsTokenName: SETTINGS_TOKEN_NAME,
+        walletTokenName: ACCOUNT_TOKEN_NAME,
+        admin: { kind: "key", hash: owner.keyHash },
+      });
+      const accountAddress = smartWalletScriptAddress(account, 0);
+      const accountHash = resolveScriptHash(account.code, account.version);
+      const pinned = { wallet: { kind: "script" as const, hash: accountHash }, walletTokenName: ACCOUNT_TOKEN_NAME };
+
+      const capScript = lovelaceSpendingPeriodLimitScript({
+        ...pinned,
+        interval: PERIOD_MS,
+        maxSpend: Number(CAP_PER_PERIOD),
+      });
+      const feeScript = feeCapScript({ ...pinned, maxFee: Number(MAX_FEE) });
+      const winScript = spendingWindowScript({ ...pinned, window: WINDOW_MS });
+      const capHash = hashOf(capScript);
+      const feeHash = hashOf(feeScript);
+      const winHash = hashOf(winScript);
+      const rules = [capScript, feeScript, winScript];
+
+      const datumWith = (period: number, accSpend: number, lastUpper: number): WalletDatum => ({
+        spenders: [
+          { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
+          { scriptHash: feeHash, data: 0 },
+          { scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) },
+        ],
+        depositors: [],
+      });
+
+      const mintHash = await run(
+        withAccountLovelace(
+          walletMintParts({
+            script: account,
+            walletTokenName: ACCOUNT_TOKEN_NAME,
+            seedUtxo: accountSeed,
+            datum: datumWith(0, 0, 0),
+            admin: { kind: "key", hash: owner.keyHash },
+            registerScripts: rules,
+            networkId: 0,
+          }),
+          2n * ADA,
+        ),
+        owner,
+      );
+      let accountUtxo = await outputAt(provider, mintHash, accountAddress);
+
+      await wait(11_000);
+      const depositHash = await run(
+        walletDepositParts({
+          script: account,
+          walletUtxo: accountUtxo,
+          datum: datumWith(0, 0, 0),
+          deposit: [{ unit: "lovelace", quantity: (20n * ADA).toString() }],
+        }),
+        owner,
+      );
+      accountUtxo = await outputAt(provider, depositHash, accountAddress);
+
+      const payPaced = async (amount: bigint, accSpendAfter: bigint) => {
+        const now = await chainNow(provider);
+        const from = Math.ceil(now.ms / 1000) * 1000;
+        const period = (Math.floor(from / PERIOD_MS) + 1) * PERIOD_MS;
+        const until = Math.floor(Math.min(from + WINDOW_MS, period) / 1000) * 1000;
+        return walletSpendParts({
+          script: account,
+          walletUtxo: accountUtxo,
+          settingsUtxo,
+          datum: datumWith(period, Number(accSpendAfter), until),
+          payoutAddress: payee.address,
+          payoutAmount: [{ unit: "lovelace", quantity: amount.toString() }],
+          changeAmount: minusLovelace(accountUtxo.output.amount, amount),
+          signers: [operator.keyHash],
+          spenderScripts: rules,
+          validFrom: from,
+          validUntil: until,
+        });
+      };
+
+      // First payment inside the window succeeds and records its upper bound.
+      const payeeBefore = await balance(provider, payee.address);
+      const firstHash = await run(await payPaced(2n * ADA, 2n * ADA), operator);
+      accountUtxo = await outputAt(provider, firstHash, accountAddress);
+      expect((await balance(provider, payee.address)) - payeeBefore).toBe(2n * ADA);
+
+      // An immediate second payment falls inside the same window: refused by spending_window.
+      await expectRuleRefusal(build(await payPaced(2n * ADA, 4n * ADA), operator), winHash);
+
+      // Clean up by closing the account.
+      await run(
+        walletCloseParts({
+          script: account,
+          walletTokenName: ACCOUNT_TOKEN_NAME,
+          walletUtxo: accountUtxo,
+          admin: { kind: "key", hash: owner.keyHash },
+          deregisterScripts: rules,
+        }),
+        owner,
+      );
+      expect(await provider.fetchAddressUTxOs(accountAddress)).toHaveLength(0);
     },
   );
 });
