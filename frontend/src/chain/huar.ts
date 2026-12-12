@@ -13,6 +13,7 @@ import {
   spendingPeriodStateToData,
   type WalletDatum,
   walletCloseParts,
+  walletUpdatePermissionsParts,
   walletConfigToData,
   walletDepositParts,
   walletMintParts,
@@ -209,6 +210,10 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const fee = feeCapScript({ ...pinned, maxFee: Number(r.maxFeeLovelace) })
   const capHash = resolveScriptHash(cap.code, cap.version)
   const feeHash = resolveScriptHash(fee.code, fee.version)
+  // The freeze: the same fee cap at 1 lovelace. No transaction costs that
+  // little, so while it stands in for the real cap every spend is refused.
+  const feeStop = feeCapScript({ ...pinned, maxFee: 1 })
+  const feeStopHash = resolveScriptHash(feeStop.code, feeStop.version)
   // Our own rules, when the account was issued with them.
   const payee = r.approved?.length
     ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
@@ -216,17 +221,19 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
   const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
   const cosignHash = cosign ? resolveScriptHash(cosign.code, cosign.version) : null
-  const datumWith = (period: number, accSpend: number): WalletDatum => ({
+  const datumWith = (period: number, accSpend: number, stopped = false): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
-      { scriptHash: feeHash, data: 0 },
+      { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
       ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
     ],
     depositors: [],
   })
   const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : [])]
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, cosign, capHash, feeHash, payeeHash, cosignHash, datumWith, agentKeyHash }
+  /** The rules as they stand on chain: with the stop in place of the fee cap while frozen. */
+  const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -792,8 +799,46 @@ export function datumRuleHashes(u: UTxO): string[] | null {
 export function rulesMatchChain(s: AccountScripts, u: UTxO): boolean {
   const onChain = datumRuleHashes(u)
   if (!onChain) return false
-  const ours = [s.capHash, s.feeHash, s.payeeHash, s.cosignHash].filter((h): h is string => !!h)
+  const fee = onChain.includes(s.feeStopHash) ? s.feeStopHash : s.feeHash
+  const ours = [s.capHash, fee, s.payeeHash, s.cosignHash].filter((h): h is string => !!h)
   return ours.length === onChain.length && ours.every((h) => onChain.includes(h))
+}
+
+/** Whether the account is frozen: its fee cap is the 1-lovelace stop, so the chain refuses every spend. */
+export function isStopped(s: AccountScripts, u: UTxO): boolean {
+  return !!datumRuleHashes(u)?.includes(s.feeStopHash)
+}
+
+/**
+ * Freezes the account at once, or lets it pay again: one transaction the owner
+ * signs, in the next block. The owner, as the account's admin, swaps the fee
+ * cap for the 1-lovelace stop (or back), which the library allows in a single
+ * permissions update with no waiting window. Frozen, the chain refuses every
+ * payment, the agent's and the ones the owner approves alike; deposits and the
+ * emergency close still work. Freezing also spends the revocation anchor in the
+ * same transaction, so the mandates stop for good.
+ */
+export async function stopAccount(r: AccountRecord, owner: OwnerWallet, stop: boolean, anchor: Ref | null, onSigned: (h: string) => void): Promise<string> {
+  await assertSameOwner(owner)
+  const agent = await agentIdentity(r)
+  const s = deriveScripts(r, agent.keyHash)
+  const accountUtxo = await findAccountUtxo(s)
+  if (!accountUtxo) throw new Error('ACCOUNT_GONE')
+  if (isStopped(s, accountUtxo) === stop) return refKey(accountUtxo.input)
+  // The cap's state travels unchanged: the library refuses an update that
+  // rewrites the data of a rule it keeps.
+  const state = readCapState(accountUtxo, s.capHash)
+  if (!state) throw new Error('ACCOUNT_GONE')
+  const parts = walletUpdatePermissionsParts({
+    script: s.account,
+    walletUtxo: accountUtxo,
+    newDatum: s.datumWith(state.period, Number(state.accSpend), stop),
+    admin: s.owner,
+    deregisterScripts: [stop ? s.fee : s.feeStop],
+    registerScripts: [stop ? s.feeStop : s.fee],
+  })
+  if (stop && anchor) parts.push(spend.native({ utxo: anchor, script: revocationScript(r.ownerKeyHash) }))
+  return (await run(parts, owner, onSigned)).hash
 }
 
 /**
@@ -859,6 +904,8 @@ export async function agentPay(
   mandate?: SignedMandate,
   /** The approval request this payment answers: named on chain, so every browser sees it done. */
   answers?: string,
+  /** Tests only: build the payment even when the app knows the account is frozen, to see the chain refuse it. */
+  evenIfFrozen = false,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -868,6 +915,11 @@ export async function agentPay(
   if (!accountUtxo || !settingsUtxo) throw new Error('ACCOUNT_GONE')
   // Frozen, the agent's key alone cannot start a payment: say so instead of building one.
   if (!cosigner && rulebookOf(settingsUtxo, r.ownerKeyHash, agent.keyHash)?.frozen) throw new Error('AGENT_FROZEN')
+  // Frozen with the stop, nothing leaves the account, approved or not.
+  const stopped = isStopped(s, accountUtxo)
+  if (!evenIfFrozen && stopped) throw new Error(cosigner ? 'ACCOUNT_FROZEN' : 'AGENT_FROZEN')
+  // The rules as they stand on chain: with the stop in place of the fee cap while frozen.
+  const rules = s.rulesWhen(stopped)
   // The chain is the source of truth for what was spent this week.
   const state = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
   const w = capAfter(state, r.periodMs, lovelace)
@@ -878,12 +930,12 @@ export async function agentPay(
     script: s.account,
     walletUtxo: accountUtxo,
     settingsUtxo,
-    datum: s.datumWith(w.period, Number(w.accSpend)),
+    datum: s.datumWith(w.period, Number(w.accSpend), stopped),
     payoutAddress: payee,
     payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
     changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
     signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
-    spenderScripts: s.rules,
+    spenderScripts: rules,
     validFrom: w.from,
     // A mandate's deadline bounds the transaction too.
     validUntil: mandate ? Math.min(w.until, mandate.until) : w.until,
@@ -894,7 +946,7 @@ export async function agentPay(
   // the mandate as its redeemer when there is one.
   const shelf = await readShelf(r.ownerKeyHash, s)
   const mandateData = mandate && s.cosign ? mandateRedeemer(s.accountHash, mandate) : null
-  parts[1] = s.rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
+  parts[1] = rules.map((p) => (mandateData && p === s.cosign ? invokeRule(p, shelf, mandateData) : invokeRule(p, shelf))) as unknown as PartEntry
   let built: Awaited<ReturnType<typeof builder.build>>
   phase('build')
   try {
@@ -971,10 +1023,10 @@ export async function closeAccount(r: AccountRecord, owner: OwnerWallet, onSigne
     walletTokenName: ACCOUNT_TOKEN_NAME,
     walletUtxo: accountUtxo,
     admin: s.owner,
-    deregisterScripts: s.rules,
+    deregisterScripts: s.rulesWhen(isStopped(s, accountUtxo)),
   })
   const shelf = await readShelf(r.ownerKeyHash, s)
-  parts[1] = s.rules.map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
+  parts[1] = s.rulesWhen(isStopped(s, accountUtxo)).map((p) => deregisterRule(p, shelf)) as unknown as PartEntry
   if (shelf.size === 0) return (await run(parts, owner, onSigned)).hash
   // The close and the shelf's ADA back, as one plan: both signatures in a row,
   // then sent in order, the second as soon as the first is in a block.

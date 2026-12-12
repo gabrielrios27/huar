@@ -19,13 +19,14 @@ import {
   createAccount,
   createAnchor,
   deriveScripts,
+  findAccountUtxo,
+  isStopped,
   findAnchor,
   newAgentWords,
-  readRulebook,
   requestApproval,
   revokeMandates,
-  setAgentFrozen,
   signMandate,
+  stopAccount,
   sweepAgent,
 } from "./huar";
 import { provider } from "./provider";
@@ -255,36 +256,25 @@ describe.skipIf(!wordsFile || !stateFile)(
 
         // 6. Freeze: the agent alone is turned away; a payment the owner approves still goes out. Then thaw.
         if (at("freeze")) {
+          // One transaction, signed by the owner: the fee cap becomes the 1-lovelace stop.
           const t1 = Date.now();
-          await setAgentFrozen(r, owner, true, null, (until) =>
-            log(
-              "freeze waits until",
-              new Date(until).toISOString().slice(11, 19),
-            ),
-          );
-          log(
-            "frozen in",
-            Math.round((Date.now() - t1) / 1000),
-            "s",
-            (await readRulebook(r, s))?.frozen,
-          );
-          await expect(
-            agentPay(r, SUPPLIER, 1n * ADA, () => undefined),
-          ).rejects.toThrow("AGENT_FROZEN");
-          const p6 = await again(() =>
-            agentPay(r, SUPPLIER, 1n * ADA, () => undefined, owner),
-          );
-          log("1 ADA approved while frozen", p6);
-          expect(p6.ok).toBe(true);
+          await again(() => stopAccount(r, owner, true, null, () => undefined));
+          const u1 = await findAccountUtxo(s);
+          log("frozen in", Math.round((Date.now() - t1) / 1000), "s", !!u1 && isStopped(s, u1));
+          expect(!!u1 && isStopped(s, u1)).toBe(true);
+          // The app says so before building anything...
+          await expect(agentPay(r, SUPPLIER, 1n * ADA, () => undefined)).rejects.toThrow("AGENT_FROZEN");
+          await expect(agentPay(r, SUPPLIER, 1n * ADA, () => undefined, owner)).rejects.toThrow("ACCOUNT_FROZEN");
+          // ...and the chain refuses it anyway: the stop's script fails at evaluation.
+          const forced = await agentPay(r, SUPPLIER, 1n * ADA, () => undefined, undefined, undefined, undefined, undefined, true);
+          log("1 ADA forced while frozen", forced.ok ? forced : { rule: (forced as { rule: string }).rule });
+          expect(forced.ok).toBe(false);
           const t2 = Date.now();
-          await setAgentFrozen(r, owner, false, null, () => undefined);
-          log(
-            "thawed in",
-            Math.round((Date.now() - t2) / 1000),
-            "s",
-            (await readRulebook(r, s))?.frozen,
-          );
-          const p7 = await agentPay(r, SUPPLIER, 1n * ADA, () => undefined);
+          await again(() => stopAccount(r, owner, false, null, () => undefined));
+          const u2 = await findAccountUtxo(s);
+          log("thawed in", Math.round((Date.now() - t2) / 1000), "s", !!u2 && isStopped(s, u2));
+          expect(!!u2 && isStopped(s, u2)).toBe(false);
+          const p7 = await again(() => agentPay(r, SUPPLIER, 1n * ADA, () => undefined));
           log("1 ADA alone after the thaw", p7);
           expect(p7.ok).toBe(true);
         }

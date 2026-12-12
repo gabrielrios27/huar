@@ -26,6 +26,8 @@ import {
   requestApproval,
   readRulebook,
   setAgentFrozen,
+  isStopped,
+  stopAccount,
   strandedAt,
   sweepAgent,
   topUpAgent,
@@ -148,6 +150,7 @@ const CODES: Record<string, Key> = {
   PROVIDER_LIMIT: 'err.providerLimit',
   PROVIDER_DOWN: 'err.providerDown',
   AGENT_FROZEN: 'err.agentFrozen',
+  ACCOUNT_FROZEN: 'err.accountFrozen',
   NO_FUNDS: 'err.noFunds',
   WALLET_BEHIND: 'err.walletBehind',
   WALLET_MISSING: 'err.walletMissing',
@@ -321,7 +324,8 @@ export default function App() {
         setAccountRef(u ? { txHash: u.input.txHash, outputIndex: u.input.outputIndex } : null)
         setAnchor(await findAnchor(r.ownerKeyHash).catch(() => null))
         const rb = await readRulebook(r, sc).catch(() => null)
-        setRulebook(rb ? { frozen: rb.frozen, pending: rb.pending } : null)
+        const stopped = !!u && isStopped(sc, u)
+        setRulebook(rb || stopped ? { frozen: !!rb?.frozen || stopped, stopped, legacy: !!rb?.frozen, pending: rb?.pending ?? null } : null)
         setRulesDrift(!!u && !rulesMatchChain(sc, u))
         setStranded(await strandedAt(sc).catch(() => 0n))
         // Payments the agent made outside this browser, or before the account
@@ -666,25 +670,30 @@ export default function App() {
   }
 
   /**
-   * Freezes the agent, or lets it pay again. Freezing revokes every mandate in
-   * the same signature, so nothing the agent holds works while the rulebook's
-   * change waits for its window (about a minute).
+   * Freezes the account, or lets it pay again: one signature, in the next
+   * block. Freezing revokes every mandate in the same transaction. An account
+   * frozen the old way (the rulebook naming the owner, about a minute) is
+   * thawed, or finished, the old way.
    */
   async function freezeNow(frozen: boolean): Promise<boolean> {
     if (!record || !owner) return false
     setError(null)
-    const resume = rulebook?.pending?.frozen === frozen
-    const spent = frozen && !resume ? anchor : null
+    const legacy = !!rulebook?.pending && rulebook.pending.frozen !== rulebook.legacy ? true : !frozen && !!rulebook?.legacy && !rulebook.stopped
+    const spent = frozen && !legacy ? anchor : null
     try {
-      await task(frozen ? 'task.freeze' : 'task.thaw', resume ? 1 : 2, () =>
-        setAgentFrozen(record, owner, frozen, spent, () => undefined),
-      )
+      if (legacy) {
+        const resume = rulebook?.pending?.frozen === frozen
+        await task(frozen ? 'task.freeze' : 'task.thaw', resume ? 1 : 2, () => setAgentFrozen(record, owner, frozen, null, () => undefined))
+      } else {
+        await task(frozen ? 'task.freeze' : 'task.thaw', 1, () => stopAccount(record, owner, frozen, spent, () => undefined))
+      }
       if (spent) {
         const same = (m: SignedMandate) => m.revocable?.txHash === spent.txHash && m.revocable.outputIndex === spent.outputIndex
         persist({ ...record, mandates: (record.mandates ?? []).filter((m) => !same(m)) })
         setAnchor(null)
       }
-      setRulebook({ frozen, pending: null })
+      setRulebook((rb) => ({ frozen, stopped: legacy ? !!rb?.stopped : frozen, legacy: legacy ? frozen : !!rb?.legacy, pending: null }))
+      await refresh(record, owner)
       return true
     } catch (e) {
       setError(friendly(e, t))
@@ -1809,7 +1818,7 @@ function Open({
             )}
             {verdict === 'frozen' && (
               <>
-                <b>{t('console.frozen')}</b> {t('console.frozen.d', { wallet: ownerName })}
+                <b>{t('console.frozen')}</b> {rulebook?.stopped ? t('console.stopped.d') : t('console.frozen.d', { wallet: ownerName })}
               </>
             )}
             {verdict === 'cosign' && (
@@ -1827,9 +1836,9 @@ function Open({
           <div className="console-actions">
             {verdict === 'frozen' ? (
               <>
-                <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
+                {!rulebook?.stopped && <button type="button" className="btn" disabled={!canSend} onClick={() => amountL && onPay(payee, payLabel, amountL, true, memo)}>
                   <IconWallet /> {busy ? t('console.sending') : t('console.approve', { wallet: ownerName })}
-                </button>
+                </button>}
                 {askButton(t('request.why.frozen'))}
               </>
             ) : verdict === 'cosign' ? (
@@ -1904,7 +1913,9 @@ function Open({
  * The outcome of the payment just sent, where it was sent from: paid, refused
  * by a rule on chain, or never sent. The ledger keeps the full stub.
  */
-type Rulebook = { frozen: boolean; pending: { frozen: boolean; at: number } | null }
+// frozen: either way. stopped: the account's fee cap is the stop (one signature, at once).
+// legacy: the rulebook names the owner instead of the agent (how accounts froze before).
+type Rulebook = { frozen: boolean; stopped: boolean; legacy: boolean; pending: { frozen: boolean; at: number } | null }
 
 /**
  * The agent's freeze switch. Frozen, the rulebook names the owner instead of
