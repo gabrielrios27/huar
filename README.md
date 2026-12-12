@@ -124,6 +124,14 @@ Known limits: the agent key lives in the browser's local storage, which is fine 
 
 When a component provisions a local devnet, its `dev` writes the connection details into `.env` and the off-chain component connects to it automatically; with no local devnet it falls back to Demeter's Blockfrost-compatible API (needs `DEMETER_API_KEY`). You never wire this by hand — it follows the presence of `INDEXER_URL` in `.env`.
 
+**The app's chain code on Preprod, end to end** (opt-in, about fifteen minutes, spends test ADA): `frontend/src/chain/preprod.e2e.test.ts` runs an account's whole life with the same functions the app calls, signed by a test wallet instead of a browser wallet. It issues an account, pays within the rules, checks that a payment above the co-sign amount is refused by `cosign_above`, asks and approves a request, signs a mandate and pays with it, revokes it and checks the refusal, freezes (a payment the owner approves still goes out), thaws, closes and sweeps the agent. It needs about 120 test ADA in the test wallet. Point it at a JSON file with the wallet's words, kept out of git, and at a file where it keeps the account, so a run cut short can resume from a step:
+
+```bash
+cd frontend
+VITE_HUAR_E2E_OWNER=/path/to/owner-words.json VITE_HUAR_E2E_STATE=/path/to/e2e-state.json npx vitest run src/chain/preprod.e2e.test.ts
+# resume: add VITE_HUAR_E2E_FROM=revoke (issue, pay, ask, mandate, revoke, freeze, close)
+```
+
 ## On-chain: Aiken
 
 The `on-chain/` directory contains the smart contract logic written in Aiken.
