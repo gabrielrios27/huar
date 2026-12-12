@@ -55,6 +55,12 @@ export type AccountRecord = {
    * any deposit.
    */
   depositAssets?: [policy: string, names: string[]][]
+  /**
+   * The token the account pays in besides ADA, with its own cap per period
+   * (token_cap) and approved payees (payee_allow_list_token). `cap` and amounts
+   * are in the token's smallest unit. Absent: the account pays in ADA only.
+   */
+  token?: { policy: string; name: string; ticker: string; decimals: number; cap: string }
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref

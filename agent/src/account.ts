@@ -36,11 +36,13 @@ export type AccountFile = {
   windowMs?: number
   /** What a deposit may add besides ADA; absent on accounts issued without the deposit guard. */
   depositAssets?: [string, string[]][]
+  /** The token the account pays in besides ADA, with its cap per period in the token's smallest unit. */
+  token?: { policy: string; name: string; ticker: string; decimals: number; cap: string }
   settingsSeed: Ref
   accountSeed: Ref
   settingsRef: Ref | null
   agentAddress: string | null
-  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string }
+  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string; tokenCap?: string }
   mandates: SignedMandate[]
 }
 
@@ -91,6 +93,12 @@ export function readAccountFile(text: string): AccountFile {
     f.approved.every((p) => isPreprod(p?.address) && typeof p.label === 'string') &&
     (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
     (f.windowMs == null || (Number.isInteger(f.windowMs) && f.windowMs > 0)) &&
+    (f.token == null ||
+      (hex(56).test(f.token.policy) &&
+        /^([0-9a-f]{2}){1,32}$/.test(f.token.name) &&
+        typeof f.token.ticker === 'string' &&
+        Number.isInteger(f.token.decimals) &&
+        /^\d{1,19}$/.test(f.token.cap))) &&
     (f.depositAssets == null || (Array.isArray(f.depositAssets) && f.depositAssets.every((a) => Array.isArray(a) && hex(56).test(a[0]) && Array.isArray(a[1])))) &&
     (f.agentAddress == null || isPreprod(f.agentAddress)) &&
     !!f.ruleScriptHashes &&

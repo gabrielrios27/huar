@@ -54,7 +54,7 @@ import { answerMetadata, REQUEST_LABEL, requestMetadata } from './requests'
 import { BILLING_ADDRESS, type PlanId, priceOf, SUBSCRIPTION_LABEL, subscriptionMetadata } from './subscription'
 import { mandatePayload, mandateRedeemer, readCose, type SignedMandate } from './signedMandate'
 
-import { cosignAboveScript, payeeAllowListScript } from './mandate'
+import { cosignAboveScript, payeeAllowListScript, payeeAllowListTokenScript, tokenCapScript } from './mandate'
 import { NETWORK, NETWORK_ID, provider } from './provider'
 import { attributeRefusal, capAfter, shortError, spentInput } from './rules'
 export { capAfter, shortError }
@@ -221,9 +221,15 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const feeStop = feeCapScript({ ...pinned, maxFee: 1 })
   const feeStopHash = resolveScriptHash(feeStop.code, feeStop.version)
   // Our own rules, when the account was issued with them.
+  // An account that pays in a token runs the token twins of the payee rule and the cap.
+  const unit = r.token ? { policy: r.token.policy, name: r.token.name } : null
   const payee = r.approved?.length
-    ? payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
+    ? unit
+      ? payeeAllowListTokenScript({ ...pinned, approved: r.approved.map((p) => p.address), token: unit })
+      : payeeAllowListScript({ ...pinned, approved: r.approved.map((p) => p.address) })
     : null
+  const tokenCap = unit && r.token ? tokenCapScript({ ...pinned, token: unit, interval: r.periodMs, maxSpend: BigInt(r.token.cap) }) : null
+  const tokenCapHash = tokenCap ? resolveScriptHash(tokenCap.code, tokenCap.version) : null
   const cosign = r.cosignLovelace ? cosignAboveScript({ ...pinned, threshold: BigInt(r.cosignLovelace), owner: r.ownerKeyHash }) : null
   const payeeHash = payee ? resolveScriptHash(payee.code, payee.version) : null
   const cosignHash = cosign ? resolveScriptHash(cosign.code, cosign.version) : null
@@ -236,22 +242,23 @@ export function deriveScripts(r: AccountRecord, agentKeyHash: string) {
   const depositGuard = r.depositAssets ? assetDepositAllowListScript({ ...pinned, allowed: r.depositAssets }) : null
   const guardHash = depositGuard ? resolveScriptHash(depositGuard.code, depositGuard.version) : null
   /** The datum, with the cap's state, the freeze, and the window's last upper bound (0: never spent). */
-  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
+  const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0, token: CapState = { period: 0, accSpend: 0n }): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
       { scriptHash: stopped ? feeStopHash : feeHash, data: 0 },
       ...(payeeHash ? [{ scriptHash: payeeHash, data: 0 }] : []),
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
       ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
+      ...(tokenCapHash ? [{ scriptHash: tokenCapHash, data: spendingPeriodStateToData({ period: token.period, accSpend: Number(token.accSpend) }) }] : []),
     ],
     depositors: guardHash ? [{ scriptHash: guardHash, data: 0 }] : [],
   })
-  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
+  const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : []), ...(tokenCap ? [tokenCap] : [])]
   /** The rules as they stand on chain: with the stop in place of the fee cap while frozen. */
   const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
   /** Every script the account registers: its rules and, when it has one, the deposit guard. */
   const registered = (stopped = false) => [...rulesWhen(stopped), ...(depositGuard ? [depositGuard] : [])]
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, registered, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, depositGuard, guardHash, datumWith, agentKeyHash }
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, rules, rulesWhen, registered, cosign, capHash, feeHash, fee, feeStop, feeStopHash, payeeHash, cosignHash, winHash, tokenCapHash, depositGuard, guardHash, datumWith, agentKeyHash }
 }
 
 /** "HU-4F2A-91C0": a short serial derived from the account's script hash. */
@@ -276,7 +283,8 @@ const hashOf = (p: PlutusScript) => resolveScriptHash(p.code, p.version)
 const sizeOf = (p: PlutusScript) => p.code.length / 2
 
 /** The rules of an account that go on the shelf. */
-const shelved = (s: AccountScripts): PlutusScript[] => s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash].includes(hashOf(p)))
+const shelved = (s: AccountScripts): PlutusScript[] =>
+  s.registered().filter((p) => [s.payeeHash, s.cosignHash, s.winHash, s.guardHash, s.tokenCapHash].includes(hashOf(p)))
 
 type Shelf = Map<string, Ref>
 
@@ -782,6 +790,14 @@ async function runIssuePlan(plan: TxPlan, r: AccountRecord, owner: OwnerWallet, 
 
 export type CapState = { period: number; accSpend: bigint }
 
+/** `amount` less `units` of `unit`, dropping it when none is left. */
+function minusUnits(amount: Asset[], unit: string, units: bigint): Asset[] {
+  if (units === 0n) return amount
+  return amount
+    .map((a) => (a.unit === unit ? { unit, quantity: (BigInt(a.quantity) - units).toString() } : a))
+    .filter((a) => a.unit === 'lovelace' || BigInt(a.quantity) > 0n)
+}
+
 /** The weekly-cap state as the account's datum on chain records it. */
 export function readCapState(u: UTxO, capHash: string): CapState | null {
   try {
@@ -795,6 +811,18 @@ export function readCapState(u: UTxO, capHash: string): CapState | null {
   } catch {
     return null
   }
+}
+
+/** The token cap's state on chain; zero for an account without one. */
+export function readTokenState(u: UTxO, tokenCapHash: string | null): CapState {
+  return (tokenCapHash && readCapState(u, tokenCapHash)) || { period: 0, accSpend: 0n }
+}
+
+/** The units of the account's token an output holds. */
+export function tokenOf(amount: Asset[], r: AccountRecord): bigint {
+  if (!r.token) return 0n
+  const unit = r.token.policy + r.token.name
+  return amount.filter((a) => a.unit === unit).reduce((s, a) => s + BigInt(a.quantity), 0n)
 }
 
 /** The window rule's state on chain: the upper bound of the last payment's validity range, 0 if none. */
@@ -870,7 +898,7 @@ export async function stopAccount(r: AccountRecord, owner: OwnerWallet, stop: bo
   const parts = walletUpdatePermissionsParts({
     script: s.account,
     walletUtxo: accountUtxo,
-    newDatum: s.datumWith(state.period, Number(state.accSpend), stop, readWindowState(accountUtxo, s.winHash)),
+    newDatum: s.datumWith(state.period, Number(state.accSpend), stop, readWindowState(accountUtxo, s.winHash), readTokenState(accountUtxo, s.tokenCapHash)),
     admin: s.owner,
     deregisterScripts: [stop ? s.fee : s.feeStop],
     registerScripts: [stop ? s.feeStop : s.fee],
@@ -919,12 +947,12 @@ export async function deposit(r: AccountRecord, owner: OwnerWallet, lovelace: bi
   const accountUtxo = await findAccountUtxo(s)
   if (!accountUtxo) throw new Error('ACCOUNT_GONE')
   const st = readCapState(accountUtxo, s.capHash) ?? { period: r.period, accSpend: BigInt(r.accSpend) }
-  const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash))
+  const datum = s.datumWith(st.period, Number(st.accSpend), isStopped(s, accountUtxo), readWindowState(accountUtxo, s.winHash), readTokenState(accountUtxo, s.tokenCapHash))
   const parts = walletDepositParts({
     script: s.account,
     walletUtxo: accountUtxo,
     datum,
-    deposit: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...assets],
+    deposit: [...(lovelace > 0n ? [{ unit: 'lovelace', quantity: lovelace.toString() }] : []), ...assets],
     depositorScripts: s.depositGuard ? [s.depositGuard] : [],
   })
   return (await run(parts, owner, onSigned)).hash
@@ -971,6 +999,8 @@ export async function agentPay(
   answers?: string,
   /** Tests only: build the payment even when the app knows the chain will refuse it (frozen, or inside the window). */
   force = false,
+  /** Units of the account's token to pay, besides `lovelace` (which then carries them). */
+  units = 0n,
 ): Promise<PayOutcome> {
   if (r.agentWords.length === 0) throw new Error('NO_AGENT_KEY')
   if (cosigner) await assertSameOwner(cosigner)
@@ -991,6 +1021,11 @@ export async function agentPay(
   if (lovelaceOf(accountUtxo.output.amount) - lovelace < 2n * ADA) {
     return { ok: false, rule: 'balance' }
   }
+  if (units > 0n && (!r.token || tokenOf(accountUtxo.output.amount, r) < units)) return { ok: false, rule: 'balance' }
+  // The token cap counts in the same period as the ADA cap: both key it by its end.
+  const tk = readTokenState(accountUtxo, s.tokenCapHash)
+  const tokenAfter = { period: w.period, accSpend: (tk.period === w.period ? tk.accSpend : 0n) + units }
+  const unit = r.token ? r.token.policy + r.token.name : ''
   // One payment per window: the range may span at most the window, and must
   // start a full window after the last payment's range ended.
   const lastUpper = readWindowState(accountUtxo, s.winHash)
@@ -1005,10 +1040,10 @@ export async function agentPay(
     script: s.account,
     walletUtxo: accountUtxo,
     settingsUtxo,
-    datum: s.datumWith(w.period, Number(w.accSpend), stopped, until),
+    datum: s.datumWith(w.period, Number(w.accSpend), stopped, until, tokenAfter),
     payoutAddress: payee,
-    payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }],
-    changeAmount: minusLovelace(accountUtxo.output.amount, lovelace),
+    payoutAmount: [{ unit: 'lovelace', quantity: lovelace.toString() }, ...(units > 0n ? [{ unit, quantity: units.toString() }] : [])],
+    changeAmount: minusUnits(minusLovelace(accountUtxo.output.amount, lovelace), unit, units),
     signers: cosigner ? [agent.keyHash, r.ownerKeyHash] : [agent.keyHash],
     spenderScripts: rules,
     validFrom: from,

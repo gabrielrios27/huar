@@ -2514,3 +2514,31 @@ dialog.connect.plans {
   box-shadow: 0 18px 40px -18px oklch(30% 0.08 262 / 0.45);
   color: var(--act-hi);
 }
+
+/* An account that pays in a token: its figures and actions. */
+.token-panel .token-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.token-panel .token-figures dt {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+.token-panel .token-figures dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.token-panel .token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.75rem;
+}
+.token-panel .token-row label {
+  display: grid;
+  gap: 0.25rem;
+}

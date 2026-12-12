@@ -17,6 +17,11 @@ function code(suffix: string): string {
   return v.compiledCode
 }
 
+/** Whether this build carries the token twins: payee_allow_list_token and token_cap. */
+export const hasTokenScripts = (): boolean =>
+  !!blueprint?.validators.some((v) => v.title.endsWith('.payee_allow_list_token.withdraw')) &&
+  !!blueprint?.validators.some((v) => v.title.endsWith('.token_cap.withdraw'))
+
 /** Whether this build carries our validators. */
 export const hasMandateScripts = (): boolean =>
   !!blueprint?.validators.some((v) => v.title.endsWith('.payee_allow_list.withdraw')) &&
@@ -45,6 +50,36 @@ export function payeeAllowListScript(p: Pin & { approved: string[] }): PlutusScr
     credentialToData(p.wallet),
     p.walletTokenName,
     p.approved.map(addressToData),
+  ])
+}
+
+/** The token an account pays in: policy and asset name (hex), never a ticker. */
+export type TokenUnit = { policy: string; name: string }
+
+/** `payee_allow_list_token`: approved payees for an account that pays in a token. */
+export function payeeAllowListTokenScript(p: Pin & { approved: string[]; token: TokenUnit }): PlutusScript {
+  if (p.approved.length === 0) throw new Error('Approve at least one payee.')
+  if (p.approved.some((a) => { const c = paymentCredential(a); return c.kind === p.wallet.kind && c.hash === p.wallet.hash })) {
+    throw new Error('An account cannot approve itself as a payee.')
+  }
+  return applyScript(code('payee_allow_list_token.withdraw'), [
+    credentialToData(p.wallet),
+    p.walletTokenName,
+    p.approved.map(addressToData),
+    p.token.policy,
+    p.token.name,
+  ])
+}
+
+/** `token_cap`: at most `maxSpend` units of the token leave per period of `interval` ms. */
+export function tokenCapScript(p: Pin & { token: TokenUnit; interval: number; maxSpend: bigint }): PlutusScript {
+  return applyScript(code('token_cap.withdraw'), [
+    credentialToData(p.wallet),
+    p.walletTokenName,
+    p.token.policy,
+    p.token.name,
+    p.interval,
+    Number(p.maxSpend),
   ])
 }
 
