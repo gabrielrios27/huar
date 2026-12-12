@@ -2151,4 +2151,28 @@ button.account-chip:focus-visible {
 }
 .report-n {
   opacity: 0.7;
+/* The rejection watch: refusals piling up, and a way to stop everything. */
+.watch {
+  margin: 1.25rem 0;
+  padding: 0.9rem 1.1rem;
+  border: 1.5px solid var(--refuse);
+  border-radius: 10px;
+  background: var(--refuse-tint);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+}
+.watch p {
+  margin: 0;
+  max-width: 62ch;
+}
+.watch b {
+  color: var(--refuse);
+}
+.watch-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }
