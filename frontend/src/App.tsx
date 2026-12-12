@@ -61,6 +61,7 @@ import { connectWallet, installedWallets, type InstalledWallet, type OwnerWallet
 import { type Key, type T, useI18n } from './i18n'
 import { IconAgent, IconArrow, IconLock, IconShield, IconWallet } from './ui/icons'
 import { Ledger, RULE } from './ui/Ledger'
+import { MonthReport } from './ui/MonthReport'
 import { WeekChart } from './ui/WeekChart'
 import { flowBetween } from './ui/flow'
 import { Mark } from './ui/Mark'
@@ -1940,7 +1941,12 @@ function Open({
         payments={record.payments}
         cap={cap}
         exportName={`huar-${serial}-ledger`}
-        chart={<WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />}
+        chart={
+          <>
+            <WeekChart payments={record.payments} periodMs={record.periodMs} cap={cap} now={now} labelOf={labelOf} />
+            <MonthReport payments={record.payments} serial={serial} labelOf={labelOf} />
+          </>
+        }
       />
     </>
   )
