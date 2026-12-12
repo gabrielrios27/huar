@@ -300,6 +300,28 @@ function mandateRedeemer(accountHash: string, m: SignedMandate): Data {
   return mConStr1([data, m.protected, m.key, m.signature]);
 }
 
+/** An error's message and every cause under it, as text: the ledger's answer sits in a cause. */
+function errorText(err: unknown): string {
+  const seen = new Set<unknown>();
+  const out: string[] = [];
+  for (let e: unknown = err; e && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e);
+    out.push(e instanceof Error ? e.message : typeof e === "string" ? e : JSON.stringify(e));
+  }
+  return out.join(" ");
+}
+
+async function expectRefusedWith(p: Promise<unknown>, pattern: RegExp): Promise<void> {
+  let error: unknown;
+  try {
+    await p;
+  } catch (err) {
+    error = err;
+  }
+  expect(error, `expected a refusal matching ${pattern}`).toBeDefined();
+  expect(errorText(error)).toMatch(pattern);
+}
+
 async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Promise<void> {
   let error: unknown;
   try {
@@ -643,26 +665,32 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         [spend.native({ utxo: anchorRef, script: revocationScript }), guard.pubKey({ keyHash: owner.keyHash })],
         owner,
       );
-      // The payment reads the anchor, which is gone: the builder cannot resolve
-      // it (and the ledger would refuse a spent reference input). If the anchor
-      // were still listed, cosign_above would refuse it instead. Either way the
-      // error names the anchor or the co-sign script, not an unrelated failure.
-      await expect(
-        build(
-          await pay(payee.address, [operator.keyHash], 11n * ADA, 41n * ADA, mandate),
-          operator,
-        ),
-      ).rejects.toThrow(new RegExp(`${anchorRef.txHash}|${cosignHash}`));
+      // The payment reads the anchor, which is gone. The indexer may still list
+      // it right after the revocation, so the payment can even build and
+      // evaluate; the ledger then refuses it at submission (BadInputsUTxO on
+      // the anchor). Either way the refusal names the anchor or cosign_above.
+      await expectRefusedWith(
+        (async () => {
+          const built = await build(
+            await pay(payee.address, [operator.keyHash], 11n * ADA, 41n * ADA, mandate),
+            operator,
+          );
+          await built.sign();
+          await built.submit();
+        })(),
+        new RegExp(`${anchorRef.txHash}|${cosignHash}`),
+      );
 
       // 11. Someone who is not an operator cannot pay.
       //     The account's own spend script refuses it (the rulebook names only the
       //     operator), so the evaluator reports a failed spend, not a rule.
-      await expect(
+      await expectRefusedWith(
         build(
           await pay(payee.address, [outsider.keyHash], 1n * ADA, 31n * ADA),
           outsider,
         ),
-      ).rejects.toThrow(/Spend\[\d+\]|spend/i);
+        /Spend\[\d+\]|spend/i,
+      );
 
       // 12. Emergency close: the owner burns the account NFT, deregisters the rules
       //     (reading the shelved ones by reference), and reclaims the shelf.
