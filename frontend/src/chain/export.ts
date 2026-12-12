@@ -19,12 +19,14 @@ export type AgentAccountFile = {
   cosignThreshold: string | null
   /** At most one payment per this many ms; absent in files of accounts without the window rule. */
   windowMs?: number
+  /** What a deposit may add besides ADA; absent in files of accounts issued without the deposit guard. */
+  depositAssets?: [string, string[]][]
   settingsSeed: AccountRecord['settingsSeed']
   accountSeed: AccountRecord['accountSeed']
   /** The rulebook's output, a reference input of every payment. */
   settingsRef: AccountRecord['settingsRef'] | null
   agentAddress: string | null
-  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string }
+  ruleScriptHashes: { cap: string; fee: string; payee: string | null; cosign: string | null; window?: string; depositGuard?: string }
   /** Mandates the owner signed: an agent passes one to `cosign_above` (spec §5.2). */
   mandates: AccountRecord['mandates']
 }
@@ -39,6 +41,7 @@ type Scripts = {
   payeeHash?: string | null
   cosignHash?: string | null
   winHash?: string | null
+  guardHash?: string | null
 }
 
 export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): AgentAccountFile {
@@ -56,11 +59,12 @@ export function agentAccountFile(r: AccountRecord, s: Scripts, serial: string): 
     approved: r.approved ?? [],
     cosignThreshold: r.cosignLovelace ?? null,
     ...(r.windowMs ? { windowMs: r.windowMs } : {}),
+    ...(r.depositAssets ? { depositAssets: r.depositAssets } : {}),
     settingsSeed: r.settingsSeed,
     accountSeed: r.accountSeed,
     settingsRef: r.settingsRef ?? null,
     agentAddress: s.agentAddress ?? r.agentAddress ?? null,
-    ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null, ...(s.winHash ? { window: s.winHash } : {}) },
+    ruleScriptHashes: { cap: s.capHash, fee: s.feeHash, payee: s.payeeHash ?? null, cosign: s.cosignHash ?? null, ...(s.winHash ? { window: s.winHash } : {}), ...(s.guardHash ? { depositGuard: s.guardHash } : {}) },
     mandates: (r.mandates ?? []).filter((m) => m.until > Date.now()),
   }
 }
@@ -98,6 +102,9 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
     f.approved.every((p) => typeof p?.address === 'string' && p.address.startsWith('addr_test1') && typeof p.label === 'string') &&
     (f.cosignThreshold == null || isLovelace(f.cosignThreshold)) &&
     (f.windowMs == null || (Number.isInteger(f.windowMs) && f.windowMs > 0)) &&
+    (f.depositAssets == null ||
+      (Array.isArray(f.depositAssets) &&
+        f.depositAssets.every((a) => Array.isArray(a) && hex(56).test(a[0]) && Array.isArray(a[1]) && a[1].every((n) => /^([0-9a-f]{2}){0,32}$/.test(n))))) &&
     // Files exported before 11 December 2026 have no agent address.
     (f.agentAddress == null || (typeof f.agentAddress === 'string' && f.agentAddress.startsWith('addr_test1')))
   if (!ok) throw new Error('FILE_INCOMPLETE')
@@ -113,6 +120,7 @@ export function recordFromFile(text: string, ownerKeyHash: string, now = Date.no
     ...(f.approved!.length ? { approved: f.approved } : {}),
     ...(f.cosignThreshold ? { cosignLovelace: f.cosignThreshold } : {}),
     ...(f.windowMs ? { windowMs: f.windowMs } : {}),
+    ...(f.depositAssets ? { depositAssets: f.depositAssets } : {}),
     settingsSeed: f.settingsSeed,
     accountSeed: f.accountSeed,
     ...(f.settingsRef ? { settingsRef: f.settingsRef } : {}),

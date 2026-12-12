@@ -19,6 +19,7 @@ import {
   spendingWindowScript,
   spendingWindowStateToData,
   type WalletDatum,
+  assetDepositAllowListScript,
 } from '@contracts-library/meshjs'
 import { deserializeAddress, type PlutusScript, resolveScriptHash } from '@meshsdk/core'
 
@@ -93,6 +94,8 @@ export function deriveScripts(f: AccountFile, validators: Validators) {
   const payeeHash = payee ? hashOf(payee) : null
   const cosignHash = cosign ? hashOf(cosign) : null
   const winHash = win ? hashOf(win) : null
+  // The account's depositor, when it was issued with one: payments keep it in the datum.
+  const guardHash = f.depositAssets ? hashOf(assetDepositAllowListScript({ ...pinned, allowed: f.depositAssets })) : null
   const datumWith = (period: number, accSpend: number, stopped = false, lastUpper = 0): WalletDatum => ({
     spenders: [
       { scriptHash: capHash, data: spendingPeriodStateToData({ period, accSpend }) },
@@ -101,13 +104,13 @@ export function deriveScripts(f: AccountFile, validators: Validators) {
       ...(cosignHash ? [{ scriptHash: cosignHash, data: 0 }] : []),
       ...(winHash ? [{ scriptHash: winHash, data: spendingWindowStateToData({ lastUpper }) }] : []),
     ],
-    depositors: [],
+    depositors: guardHash ? [{ scriptHash: guardHash, data: 0 }] : [],
   })
   const rules = [cap, fee, ...(payee ? [payee] : []), ...(cosign ? [cosign] : []), ...(win ? [win] : [])]
   const rulesWhen = (stopped: boolean) => (stopped ? rules.map((p) => (p === fee ? feeStop : p)) : rules)
   /** The rules kept as reference scripts on the owner's shelf. */
   const shelved = [payee, cosign, win].filter((p): p is PlutusScript => !!p)
-  return { owner, settings, settingsAddress, account, accountHash, accountAddress, cap, fee, feeStop, cosign, capHash, feeHash, feeStopHash, payeeHash, cosignHash, winHash, rules, rulesWhen, shelved, datumWith }
+  return { owner, settings, settingsAddress, account, accountHash, accountAddress, cap, fee, feeStop, cosign, capHash, feeHash, feeStopHash, payeeHash, cosignHash, winHash, guardHash, rules, rulesWhen, shelved, datumWith }
 }
 
 /** What differs between the scripts derived here and the hashes the file carries; empty when they match. */
@@ -120,5 +123,6 @@ export function mismatches(f: AccountFile, s: AccountScripts): string[] {
   if (s.payeeHash !== (h.payee ?? null)) out.push('approved payees')
   if (s.cosignHash !== (h.cosign ?? null)) out.push('co-sign amount')
   if (s.winHash !== (h.window ?? null)) out.push('pace')
+  if (s.guardHash !== (h.depositGuard ?? null)) out.push('deposit guard')
   return out
 }

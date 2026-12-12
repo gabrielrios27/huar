@@ -48,6 +48,13 @@ export type AccountRecord = {
   cosignLovelace?: string
   /** At most one payment per this many ms (spending_window). Absent without it. */
   windowMs?: number
+  /**
+   * The assets a deposit may add besides ADA (the library's
+   * asset_deposit_allow_list as the account's depositor). An empty list takes
+   * ADA only. Absent on accounts issued before 13 December 2026, which take
+   * any deposit.
+   */
+  depositAssets?: [policy: string, names: string[]][]
   settingsSeed?: Ref
   settingsRef?: Ref
   accountSeed?: Ref
