@@ -474,19 +474,20 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
       const mintHash = await run(mintParts, owner);
       let accountUtxo = await outputAt(provider, mintHash, accountAddress);
 
-      // 3. Deposit 100 ADA (deposits are open: no depositor rules).
+      // 3. Deposit 150 ADA (deposits are open: no depositor rules): enough to try
+      //    a payment over the 100 ADA weekly cap later and still pay it from the account.
       await wait(11_000);
       const depositHash = await run(
         walletDepositParts({
           script: account,
           walletUtxo: accountUtxo,
           datum: datumWith(0, 0),
-          deposit: [{ unit: "lovelace", quantity: (100n * ADA).toString() }],
+          deposit: [{ unit: "lovelace", quantity: (150n * ADA).toString() }],
         }),
         owner,
       );
       accountUtxo = await outputAt(provider, depositHash, accountAddress);
-      expect(lovelaceOf(accountUtxo.output.amount)).toBeGreaterThanOrEqual(100n * ADA);
+      expect(lovelaceOf(accountUtxo.output.amount)).toBeGreaterThanOrEqual(150n * ADA);
 
       // Validity range inside one weekly period, and that period's end.
       const window = async () => {
@@ -587,6 +588,16 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
       accountUtxo = await outputAt(provider, coSignedHash, accountAddress);
       expect((await balance(provider, payee.address)) - payeeBefore).toBe(17n * ADA);
 
+      // 9b. Over the weekly cap: 84 ADA would take the week to 101 of 100 ADA.
+      //     Both signatures and an approved payee, so only the cap can refuse it.
+      await expectRuleRefusal(
+        build(
+          await pay(payee.address, [operator.keyHash, owner.keyHash], 84n * ADA, 101n * ADA),
+          operator,
+        ),
+        capHash,
+      );
+
       // 10. Signed, readable, revocable mandate: passes without the owner's tx
       //     signature, rejects an amount above the mandate, and stops once revoked.
       const revocationScript: NativeScript = { type: "sig", keyHash: owner.keyHash };
@@ -632,20 +643,26 @@ async function expectRuleRefusal(p: Promise<unknown>, expectedHash: string): Pro
         [spend.native({ utxo: anchorRef, script: revocationScript }), guard.pubKey({ keyHash: owner.keyHash })],
         owner,
       );
+      // The payment reads the anchor, which is gone: the builder cannot resolve
+      // it (and the ledger would refuse a spent reference input). If the anchor
+      // were still listed, cosign_above would refuse it instead. Either way the
+      // error names the anchor or the co-sign script, not an unrelated failure.
       await expect(
         build(
           await pay(payee.address, [operator.keyHash], 11n * ADA, 41n * ADA, mandate),
           operator,
         ),
-      ).rejects.toThrow();
+      ).rejects.toThrow(new RegExp(`${anchorRef.txHash}|${cosignHash}`));
 
       // 11. Someone who is not an operator cannot pay.
+      //     The account's own spend script refuses it (the rulebook names only the
+      //     operator), so the evaluator reports a failed spend, not a rule.
       await expect(
         build(
           await pay(payee.address, [outsider.keyHash], 1n * ADA, 31n * ADA),
           outsider,
         ),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/Spend\[\d+\]|spend/i);
 
       // 12. Emergency close: the owner burns the account NFT, deregisters the rules
       //     (reading the shelved ones by reference), and reclaims the shelf.
