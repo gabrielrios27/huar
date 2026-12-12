@@ -205,6 +205,11 @@ A mandate without `single_use` can be used again until `until`, each payment at
 most `max` and all of them inside the period cap. The owner picks: one
 payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 
+`cosign_above` assumes `payee_allow_list` is also active on the account (as
+Huar always issues them): on the mandate path, `cosign_above` checks
+`paid_to_approved >= outflow` and `no_other_script_inputs`, while
+`payee_allow_list` enforces `no_hidden_outflows` and `no_tokens_leave`.
+
 ## 6. Invariants
 
 1. Only an operator listed in the settings can start a payment.
@@ -242,8 +247,16 @@ payment (`single_use`), or "up to `max` each, to this payee, until Friday".
 | Operator replays a single-use mandate | Rejected by `cosign_above`: the output it names is already spent |
 | Anyone pays while the owner has frozen it (operator alone, on a mandate, or with the owner's signature) | Rejected: the wallet requires every listed spender, and `fee_cap(1)` fails on any real fee; a transaction that leaves it out fails the wallet's own check that every spender is invoked. The freeze takes effect in the block that includes it |
 | The operator pays twice within the window (the account has a pace rule) | Rejected by `spending_window`: the second payment's lower bound is less than a window after the first one's upper bound. The app says when the next payment can go, before building anything |
-| Operator keeps using a mandate the owner revoked | Rejected by `cosign_above`: the anchor it names is spent, so the payment cannot read it |
+| Operator keeps using a mandate the owner revoked | Rejected by the ledger (`BadInputsUTxO` on the spent anchor): a payment using a revocable mandate must include the anchor as a reference input, and the ledger rejects referencing a spent output; `cosign_above` enforces that the anchor sits at the owner's revocation address and is present in `reference_inputs` |
 | A page has the owner sign a revocable mandate whose anchor the owner cannot spend | Rejected by `cosign_above`: the anchor must sit at the owner's revocation address |
+
+All Huar-specific rows above are covered by our Aiken unit/property tests
+(`on-chain/lib/huar/mandate.test.ak`, `signed_mandate.test.ak`) and devnet
+end-to-end suite (`off-chain/src/huar.integration.test.ts`). The rows enforced
+directly by `contracts-library` (`fee_cap`, keeping `spenders` keys fixed during
+a spend, settings `applyAuth`, and backdated validity ranges in
+`lovelace_spending_period_limit`) are covered by `contracts-library`'s own test
+suite.
 
 ## 8. Known limits
 

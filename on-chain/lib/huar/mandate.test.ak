@@ -2,6 +2,7 @@ use aiken/fuzz
 use cardano/address.{Address, Inline, Script, VerificationKey, from_script}
 use cardano/assets
 use cardano/certificate.{RegisterCredential}
+use cardano/governance.{NicePoll, ProposalProcedure}
 use cardano/transaction.{
   Input, NoDatum, Output, OutputReference, Transaction, placeholder,
 }
@@ -340,6 +341,24 @@ test no_registration_deposit_in_a_payment() fail {
         RegisterCredential {
           credential: VerificationKey(thief),
           deposit: Never,
+        },
+      ],
+    },
+  )
+}
+
+test no_proposal_deposit_in_a_payment() fail {
+  // A governance proposal deposit is refunded to `return_address`, which is
+  // not checked against the allow-list.
+  let tx = payment(60 * ada, 55 * ada, 10 * ada, [to_key(supplier, 5 * ada)])
+  payee_ok(
+    Transaction {
+      ..tx,
+      proposal_procedures: [
+        ProposalProcedure {
+          deposit: 5 * ada,
+          return_address: VerificationKey(thief),
+          governance_action: NicePoll,
         },
       ],
     },
