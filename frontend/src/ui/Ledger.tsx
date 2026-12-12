@@ -5,6 +5,7 @@ import { ledgerCsv } from '../chain/ledgerCsv'
 import { txUrl } from '../chain/provider'
 import type { Payment } from '../chain/store'
 import { useI18n, type Key } from '../i18n'
+import { windowKey } from './pace'
 import { short, TxLink } from './parts'
 
 export const RULE: Record<string, Key> = {
@@ -13,6 +14,7 @@ export const RULE: Record<string, Key> = {
   payee: 'why.payee',
   fuel: 'why.fuel',
   cosign: 'why.cosign',
+  window: 'why.window',
   balance: 'why.balance',
   ledger: 'why.ledger',
   notsent: 'why.notsent',
@@ -37,6 +39,7 @@ export function Ledger({
   exportName,
   note,
   chart,
+  windowMs,
 }: {
   payments: Payment[]
   cap: bigint
@@ -48,6 +51,8 @@ export function Ledger({
   note?: string
   /** Shown under the title: the week's spending. */
   chart?: React.ReactNode
+  /** The account's pace rule, to explain a refusal by it. */
+  windowMs?: number
 }) {
   const { t, lang } = useI18n()
   const time = (ms: number) =>
@@ -93,6 +98,8 @@ export function Ledger({
                   ? t('why.payee.d')
                   : p.rule === 'cosign'
                     ? t('why.cosign.d')
+                : p.rule === 'window' && p.after
+                  ? t('why.window.d', { w: t(windowKey(windowMs ?? 0)), at: time(Number(p.after)) })
                 : p.rule === 'balance'
                   ? t('why.balance.d')
                   : p.reason === 'INTERRUPTED'

@@ -94,6 +94,12 @@ describe('recordFromFile', () => {
     })
   })
 
+  it('carries the pace rule when the account has one, and not otherwise', () => {
+    const paced = agentAccountFile({ ...record, windowMs: 600_000 }, { ...scripts, winHash: 'ab'.repeat(28) }, 'x')
+    expect(recordFromFile(JSON.stringify(paced), record.ownerKeyHash, 1).windowMs).toBe(600_000)
+    expect(paced.ruleScriptHashes.window).toBe('ab'.repeat(28))
+    expect(recordFromFile(text, record.ownerKeyHash, 1).windowMs).toBeUndefined()
+  })
   it("refuses another owner's account", () => {
     expect(() => recordFromFile(text, 'ab'.repeat(28))).toThrow('FILE_OTHER_OWNER')
   })
