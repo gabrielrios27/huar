@@ -17,7 +17,14 @@ export function capAfter(state: CapState, periodMs: number, lovelace: bigint, no
 
 export type RefusalRule = 'cap' | 'fee' | 'payee' | 'cosign' | 'window' | 'frozen' | 'balance' | 'fuel' | 'ledger' | 'notsent'
 
-export type RuleHashes = { capHash: string; feeHash: string; payeeHash: string | null; cosignHash: string | null; winHash: string | null }
+export type RuleHashes = {
+  capHash: string
+  feeHash: string
+  feeStopHash?: string
+  payeeHash: string | null
+  cosignHash: string | null
+  winHash: string | null
+}
 
 export function shortError(msg: string): string {
   const line = msg.split('\n').find((l) => l.trim()) ?? msg
@@ -28,6 +35,7 @@ export function shortError(msg: string): string {
 export function attributeRefusal(msg: string, s: RuleHashes, overCap: boolean): { rule: RefusalRule; reason?: string } {
   if (/lovelace are missing/i.test(msg)) return { rule: 'fuel' }
   if (msg.includes(s.capHash)) return { rule: 'cap' }
+  if (s.feeStopHash && msg.includes(s.feeStopHash)) return { rule: 'frozen' }
   if (msg.includes(s.feeHash)) return { rule: 'fee', reason: shortError(msg) }
   if (s.payeeHash && msg.includes(s.payeeHash)) return { rule: 'payee' }
   if (s.cosignHash && msg.includes(s.cosignHash)) return { rule: 'cosign' }

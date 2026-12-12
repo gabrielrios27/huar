@@ -34,13 +34,14 @@ export function statusText(st: Status, now = Date.now()): string {
 }
 
 /** Why a payment was refused, in words a person understands, with what to do next. */
-export function refusalText(r: Refusal, ctx: { cap: bigint; cosignAbove: bigint | null }): string {
+export function refusalText(r: Refusal, ctx: { cap: bigint; cosignAbove: bigint | null; periodMs?: number }): string {
   const what = `The payment of ${ada(r.lovelace)} to ${r.payee} was refused`
+  const capLabel = ctx.periodMs === 86_400_000 ? 'daily cap' : 'weekly cap'
   switch (r.rule) {
     case 'cap':
-      return `${what} by the chain's weekly cap rule: it would take this period's spending to ${r.after != null ? ada(r.after) : 'more than'} of ${ada(ctx.cap)}. Nothing was sent. Pay less, or wait for the next period.`
+      return `${what} by the chain's ${capLabel} rule: it would take this period's spending to ${r.after != null ? ada(r.after) : 'more than'} of ${ada(ctx.cap)}. Nothing was sent. Pay less, or wait for the next period.`
     case 'payee':
-      return `${what} by the chain's approved-payee rule: the account may only pay the addresses the owner approved. Nothing was sent. If this payee is legitimate, the owner has to approve it in the Huar app.`
+      return `${what} by the chain's approved-payee rule: the account may only pay the addresses the owner approved. Nothing was sent. The approved-payee list is fixed when the account is issued; to pay a new address, the owner has to issue a new account in the Huar app.`
     case 'cosign':
       return `${what} by the chain's co-sign rule: above ${ctx.cosignAbove != null ? ada(ctx.cosignAbove) : 'the co-sign amount'} the owner has to sign too, and no mandate they signed covers this payment (or it was revoked). Nothing was sent. Use request_approval to ask the owner; they approve it in the Huar app.`
     case 'window':
@@ -60,7 +61,7 @@ export function refusalText(r: Refusal, ctx: { cap: bigint; cosignAbove: bigint 
   }
 }
 
-export function payText(r: PayResult, ctx: { cap: bigint; cosignAbove: bigint | null; payeeLabel: string | null }): string {
+export function payText(r: PayResult, ctx: { cap: bigint; cosignAbove: bigint | null; payeeLabel: string | null; periodMs?: number }): string {
   if (!r.ok) return refusalText(r, ctx)
   return [
     `Paid${ctx.payeeLabel ? ` ${ctx.payeeLabel}` : ''}. Transaction ${r.hash}${r.confirmed ? ', in a block' : ', sent (not seen in a block yet)'}: ${EXPLORER}/tx/${r.hash}`,
