@@ -60,6 +60,8 @@ Payments, refusals, mandates, the freeze, approval requests and a tUSD account, 
 
 The rules are free: one account with every rule costs nothing. Pro (USD 29 a month, 3 accounts) and Business (USD 199, 25 accounts) add accounts and a monthly report for the accountant. There is no sign-up: the owner's wallet pays the month to Hunuc's address, and the app reads the payment back from the chain. On Preprod you pay in test ADA. If you stop paying, your accounts keep working and you can always close them.
 
+The pitch, with who we sell to first, the prices and the numbers behind them: [`pitch/huar-pitch.pdf`](pitch/huar-pitch.pdf).
+
 ## Build and test
 
 ```bash
@@ -89,8 +91,8 @@ spec/        the protocol specification
 
 ## Team Hunuc
 
-- Juan Gabriel Rios ([@gabrielrios27](https://github.com/gabrielrios27)): frontend and wallet integration
-- Jorge ([@JorgeEnriqueLN](https://github.com/JorgeEnriqueLN)): on-chain validators and devnet testing
+- Juan Gabriel Rios D'Amico ([@gabrielrios27](https://github.com/gabrielrios27)): frontend and wallet integration
+- Jorge Enrique Lloret Naumchik ([@JorgeEnriqueLN](https://github.com/JorgeEnriqueLN)): on-chain validators and devnet testing
 
 ## Third-party code
 
